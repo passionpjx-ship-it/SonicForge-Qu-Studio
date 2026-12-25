@@ -44,7 +44,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 		shure_tl48: "c414_omni",
 		shure_tl45: "c414_omni",
 		shure_mx412d: "sm58",
-		shure_mx418d: "beta58a"
+		shure_mx418d: "beta58a",
+		direct_line: "pzm_boundary",
+		di_box: "pzm_boundary",
+		playback_stereo: "pzm_boundary"
 	};
 
 	var CATEGORY_COLORS = {
@@ -615,10 +618,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 				},
 				{
 					ch: 9, name: "WalkIn", cat: "inst", color: CATEGORY_COLORS.inst,
-					sourceId: "warm_pad_amaj7", micId: "pzm_boundary",
+					sourceId: "warm_pad_amaj7", micId: "playback_stereo", inputType: "line", closedLoop: true,
 					gain: 14, phantom: false, pad: false, hpf: true, hpfHz: 40, pan: 0, lrAssign: true,
 					fader: -12, mute: false, stagePos: { x: 6.5, y: 1.0, z: -12.5 },
-					roleNote: "House walk-in & walk-out music bed",
+					roleNote: "House walk-in & walk-out music bed (closed-loop line)",
 					sends: {
 						M2: { db: -18, pre: true, assigned: true },
 						GRP2: { db: 0, pre: false, assigned: true },
@@ -628,10 +631,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 				},
 				{
 					ch: 10, name: "Laptop", cat: "fx", color: CATEGORY_COLORS.fx,
-					sourceId: "keys_epiano", micId: "pzm_boundary",
+					sourceId: "keys_epiano", micId: "direct_line", inputType: "line", closedLoop: true,
 					gain: 12, phantom: false, pad: true, hpf: true, hpfHz: 40, pan: 0, lrAssign: true,
 					fader: -60, mute: true, stagePos: { x: 6.5, y: 1.0, z: -11.5 },
-					roleNote: "Keynote laptop / video roll-in DI",
+					roleNote: "Keynote laptop / video roll-in DI (closed-loop line)",
 					sends: {
 						M1: { db: -14, pre: true, assigned: true },
 						M2: { db: -14, pre: true, assigned: true },
@@ -642,10 +645,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 				},
 				{
 					ch: 11, name: "Sting", cat: "fx", color: CATEGORY_COLORS.fx,
-					sourceId: "brass_stab", micId: "pzm_boundary",
+					sourceId: "brass_stab", micId: "playback_stereo", inputType: "line", closedLoop: true,
 					gain: 16, phantom: false, pad: true, hpf: true, hpfHz: 60, pan: 0, lrAssign: true,
 					fader: -60, mute: true, stagePos: { x: 6.5, y: 1.0, z: -10.5 },
-					roleNote: "Awards playback sting / fanfare",
+					roleNote: "Awards playback sting / fanfare (closed-loop line)",
 					sends: {
 						M1: { db: -16, pre: true, assigned: true },
 						GRP2: { db: 0, pre: false, assigned: true },
@@ -1260,10 +1263,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 				},
 				{
 					ch: 7, name: "Bass DI", cat: "bass", color: CATEGORY_COLORS.bass,
-					sourceId: "bass_fingered", micId: "sm7b",
+					sourceId: "bass_fingered", micId: "di_box", inputType: "di", closedLoop: true,
 					gain: 24, phantom: false, pad: false, hpf: true, hpfHz: 40, pan: 0, lrAssign: true,
 					fader: -60, mute: true, stagePos: { x: -2.2, y: 1.1, z: -6.0 },
-					roleNote: "Electric bass DI + amp blend",
+					roleNote: "Electric bass DI (closed-loop)",
 					sends: {
 						M2: { db: -10, pre: true, assigned: true },
 						M3: { db: -14, pre: true, assigned: true },
@@ -1306,10 +1309,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 				},
 				{
 					ch: 10, name: "Keys", cat: "inst", color: CATEGORY_COLORS.inst,
-					sourceId: "keys_epiano", micId: "c414_cardioid",
+					sourceId: "keys_epiano", micId: "di_box", inputType: "di", closedLoop: true,
 					gain: 18, phantom: false, pad: true, hpf: true, hpfHz: 65, pan: 0.35, lrAssign: true,
 					fader: -60, mute: true, stagePos: { x: 3.1, y: 1.1, z: -5.5 },
-					roleNote: "Stage keys EP/piano DI",
+					roleNote: "Stage keys EP/piano DI (closed-loop)",
 					sends: {
 						M1: { db: -14, pre: true, assigned: true },
 						M4: { db: -4, pre: true, assigned: true },
@@ -1321,10 +1324,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 				},
 				{
 					ch: 11, name: "Pad/Str", cat: "inst", color: CATEGORY_COLORS.inst,
-					sourceId: "string_section", micId: "c414_omni",
+					sourceId: "string_section", micId: "direct_line", inputType: "line", closedLoop: true,
 					gain: 18, phantom: false, pad: true, hpf: true, hpfHz: 80, pan: 0.15, lrAssign: true,
 					fader: -60, mute: true, stagePos: { x: 3.6, y: 1.1, z: -5.9 },
-					roleNote: "Synth pad & string swells",
+					roleNote: "Synth pad & string swells (closed-loop line)",
 					sends: {
 						M4: { db: -8, pre: true, assigned: true },
 						M5_6: { db: -16, pre: true, assigned: true },
@@ -1385,10 +1388,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 				},
 				{
 					ch: 15, name: "BreakMus", cat: "fx", color: CATEGORY_COLORS.fx,
-					sourceId: "warm_pad_amaj7", micId: "pzm_boundary",
+					sourceId: "warm_pad_amaj7", micId: "playback_stereo", inputType: "line", closedLoop: true,
 					gain: 14, phantom: false, pad: false, hpf: true, hpfHz: 40, pan: 0, lrAssign: true,
 					fader: -10, mute: false, stagePos: { x: 5.0, y: 1.0, z: -6.0 },
-					roleNote: "House break music playback",
+					roleNote: "House break music playback (closed-loop line)",
 					sends: {
 						MTX2: { db: -14, pre: false, assigned: true }
 					}
@@ -1994,10 +1997,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 				},
 				{
 					ch: 5, name: "Fanfare", cat: "fx", color: CATEGORY_COLORS.fx,
-					sourceId: "brass_stab", micId: "pzm_boundary",
+					sourceId: "brass_stab", micId: "playback_stereo", inputType: "line", closedLoop: true,
 					gain: 16, phantom: false, pad: true, hpf: true, hpfHz: 60, pan: 0, lrAssign: true,
 					fader: -60, mute: true, stagePos: { x: 4.5, y: 1.0, z: -9.5 },
-					roleNote: "Walk-up award fanfare playback",
+					roleNote: "Walk-up award fanfare playback (closed-loop line)",
 					sends: {
 						M1: { db: -16, pre: true, assigned: true },
 						MTX2: { db: -8, pre: false, assigned: true }
@@ -2595,7 +2598,9 @@ var SF = globalThis.SF = globalThis.SF || {};
 				cat: cat,
 				color: CATEGORY_COLORS[cat] || CATEGORY_COLORS.inst,
 				sourceId: o.sourceId || "warm_pad_amaj7",
-				micId: "pzm_boundary",
+				micId: "direct_line",
+				inputType: "line",
+				closedLoop: true,
 				gain: 18,
 				phantom: false,
 				pad: false,
@@ -2729,7 +2734,9 @@ var SF = globalThis.SF = globalThis.SF || {};
 					cat: cat,
 					color: CATEGORY_COLORS[cat],
 					sourceId: sourceId,
-					micId: "pzm_boundary",
+					micId: "playback_stereo",
+					inputType: "line",
+					closedLoop: true,
 					gain: 18,
 					phantom: false,
 					pad: false,
@@ -3054,11 +3061,15 @@ var SF = globalThis.SF = globalThis.SF || {};
 			if (/hat|ride/.test(n)) return "km184";
 			return "c414_cardioid";
 		}
-		if (role === "bass") return "sm7b";
-		if (role === "fx") return "pzm_boundary";
+		if (role === "bass") return /\bdi\b/.test(n) ? resolveMicId("di_box") : "sm7b";
+		if (role === "fx") return /laptop|video/.test(n) ? resolveMicId("direct_line") : resolveMicId("playback_stereo");
 		if (/ac.*gtr|acoustic/.test(n)) return "km184";
 		if (/el.*gtr|guitar/.test(n)) return "r121";
 		return "c414_cardioid";
+	}
+
+	function isClosedLoopMicId(micId) {
+		return micId === "direct_line" || micId === "di_box" || micId === "playback_stereo";
 	}
 
 	function isCheckableMicEntry(inp) {
@@ -3067,7 +3078,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 		var name = String(inp.name || "").toLowerCase();
 		if (/walk.?in|break.?mus|laptop|sting|fanfare|playback|bgm|dj/.test(name)) return false;
 		if (cat === "noise") return false;
-		if (cat === "fx" && (!inp.micId || inp.micId === "pzm_boundary")) return false;
+		if (cat === "fx" && (!inp.micId || inp.micId === "pzm_boundary" || isClosedLoopMicId(inp.micId) || inp.closedLoop === true)) return false;
 		return cat === "vox" || cat === "drums" || cat === "bass" || cat === "inst" || Boolean(inp.micId);
 	}
 
@@ -3212,12 +3223,22 @@ var SF = globalThis.SF = globalThis.SF || {};
 			if (isWorn) wornCount++;
 			if (role === "vox" && strip && strip.hpf === false) voxNoHpf++;
 
+			var itemIsClosed = Boolean(
+				(ns.acoustics && typeof ns.acoustics.isClosedLoopInput === "function" && ns.acoustics.isClosedLoopInput(micInfo.resolvedId, strip)) ||
+				isClosedLoopMicId(micInfo.resolvedId) ||
+				(strip && (strip.closedLoop === true || strip.inputType === "line" || strip.inputType === "di")) ||
+				(micEntry && (micEntry.closedLoop === true || micEntry.inputType === "line" || micEntry.inputType === "di"))
+			);
+			var itemInputType = (strip && strip.inputType) || (micEntry && micEntry.inputType) || (micInfo.resolvedId === "di_box" ? "di" : (itemIsClosed ? "line" : "mic"));
+
 			items.push({
 				ch: ch,
 				name: (strip && strip.name) ? strip.name : ((assigned && assigned.name) ? String(assigned.name).slice(0, 12) : ("Ch " + (ch + 1))),
 				cat: role,
 				micId: micInfo.resolvedId,
 				micName: (micInfo.mic && micInfo.mic.name) || micInfo.resolvedId,
+				inputType: itemInputType,
+				closedLoop: itemIsClosed,
 				worn: isWorn,
 				sourceId: srcId || null,
 				sourceName: (assigned && assigned.name) || (facSrc && facSrc.name) || (libItem && libItem.name) || null,
@@ -3646,7 +3667,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 		if (items.length === 0) {
 			items = [
 				{ ch: 0, name: "Vox 1", cat: "vox", micId: "sm58", sourceId: "vox_lead_tenor", gain: 26, phantom: false, pad: false, hpf: true, hpfHz: 110, pan: 0, lrAssign: true, stagePos: { x: 0, y: 1.6, z: -4.8 } },
-				{ ch: 1, name: "Keys", cat: "inst", micId: "c414_cardioid", sourceId: "keys_epiano", gain: 18, phantom: false, pad: true, hpf: true, hpfHz: 65, pan: 0, lrAssign: true, stagePos: { x: 2.5, y: 1.1, z: -5.5 } }
+				{ ch: 1, name: "Keys", cat: "inst", micId: "di_box", inputType: "di", closedLoop: true, sourceId: "keys_epiano", gain: 18, phantom: false, pad: true, hpf: true, hpfHz: 65, pan: 0, lrAssign: true, stagePos: { x: 2.5, y: 1.1, z: -5.5 } }
 			];
 		}
 
@@ -3703,7 +3724,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			else if (role === "fx") playbackChs.push(it.ch);
 			else instChs.push(it.ch);
 
-			inputs.push({
+			var rigInputObj = {
 				ch: it.ch,
 				name: it.name || ("Ch " + (it.ch + 1)),
 				cat: role,
@@ -3722,7 +3743,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 				stagePos: it.stagePos ? deepClone(it.stagePos) : { x: round1((i - items.length / 2) * 1.1), y: role === "vox" ? 1.6 : 1.1, z: -5.0 },
 				roleNote: (it.isCustom ? "Custom source: " : "Current rig: ") + (it.sourceName || srcId),
 				sends: sends
-			});
+			};
+			if (it.inputType) rigInputObj.inputType = it.inputType;
+			if (typeof it.closedLoop === "boolean") rigInputObj.closedLoop = it.closedLoop;
+			inputs.push(rigInputObj);
 		}
 
 		var allChs = inputs.map(function (inp) { return inp.ch; });
@@ -4186,22 +4210,24 @@ var SF = globalThis.SF = globalThis.SF || {};
 								if (wd && isFiniteNum(wd.sourceDistM)) sourceDistM = wd.sourceDistM;
 							} catch (e) {}
 						}
+						var micEntryPatch = {
+							micId: mu.resolvedId,
+							pos: pos,
+							aim: aim,
+							sourceDistM: sourceDistM
+						};
+						if (mu.inputType) micEntryPatch.inputType = mu.inputType;
+						if (typeof mu.closedLoop === "boolean") {
+							micEntryPatch.closedLoop = mu.closedLoop;
+							micEntryPatch.acousticPickup = !mu.closedLoop;
+						}
 						if (byStrip[mu.ch] !== undefined) {
-							mics[byStrip[mu.ch]] = Object.assign({}, mics[byStrip[mu.ch]], {
-								micId: mu.resolvedId,
-								pos: pos,
-								aim: aim,
-								sourceDistM: sourceDistM
-							});
+							mics[byStrip[mu.ch]] = Object.assign({}, mics[byStrip[mu.ch]], micEntryPatch);
 						} else {
-							mics.push({
+							mics.push(Object.assign({
 								id: "mic-" + mu.ch,
-								micId: mu.resolvedId,
-								stripId: mu.ch,
-								pos: pos,
-								aim: aim,
-								sourceDistM: sourceDistM
-							});
+								stripId: mu.ch
+							}, micEntryPatch));
 						}
 					}
 					base.mics = mics;
@@ -4257,12 +4283,41 @@ var SF = globalThis.SF = globalThis.SF || {};
 			var inp = template.inputs[ii];
 			var ch = inp.ch;
 			var micMeta = resolveMicMeta(inp.micId || "sm58");
+			var resolvedMicId = micMeta.resolvedId;
+			var isClosed = Boolean(
+				inp.closedLoop === true ||
+				inp.inputType === "line" ||
+				inp.inputType === "di" ||
+				isClosedLoopMicId(inp.micId) ||
+				isClosedLoopMicId(resolvedMicId) ||
+				(micMeta.mic && (micMeta.mic.acousticPickup === false || micMeta.mic.isMicrophone === false || micMeta.mic.type === "line" || micMeta.mic.type === "di" || micMeta.mic.pattern === "direct"))
+			);
+			var resolvedInputType = inp.inputType || (resolvedMicId === "di_box" || inp.micId === "di_box" ? "di" : (isClosed ? "line" : "mic"));
 			resolvedMics[ch] = micMeta;
-			micUpdates.push({ ch: ch, resolvedId: micMeta.resolvedId, mic: micMeta.mic, stagePos: inp.stagePos });
+			micUpdates.push({
+				ch: ch,
+				resolvedId: resolvedMicId,
+				mic: micMeta.mic,
+				stagePos: inp.stagePos,
+				inputType: resolvedInputType,
+				closedLoop: isClosed
+			});
 
 			applyControlSafe(ctx, { control: "channel_name", ch: ch, name: inp.name });
 			if (ctx && typeof ctx.updateInputMeta === "function") {
-				ctx.updateInputMeta(ch, { name: inp.name, cat: inp.cat || "none", sourceNote: inp.roleNote || "" });
+				ctx.updateInputMeta(ch, {
+					name: inp.name,
+					cat: inp.cat || "none",
+					sourceNote: inp.roleNote || "",
+					inputType: resolvedInputType,
+					closedLoop: isClosed,
+					micId: resolvedMicId
+				});
+			}
+			if (ctx && ctx.snapshot && Array.isArray(ctx.snapshot.strips) && ctx.snapshot.strips[ch]) {
+				ctx.snapshot.strips[ch].inputType = resolvedInputType;
+				ctx.snapshot.strips[ch].closedLoop = isClosed;
+				ctx.snapshot.strips[ch].micId = resolvedMicId;
 			}
 			if (isFiniteNum(inp.gain)) applyControlSafe(ctx, { control: "preamp_gain", ch: ch, gainDb: inp.gain });
 			if (typeof inp.phantom === "boolean") applyControlSafe(ctx, { control: "phantom", ch: ch, value: inp.phantom });
@@ -4355,9 +4410,244 @@ var SF = globalThis.SF = globalThis.SF || {};
 		};
 	}
 
+	function formatDbLabel(db) {
+		var n = round1(db);
+		return (n > 0 ? "+" : "") + n + " dB";
+	}
+
+	function buildCueManualInstructions(cue, tpl) {
+		if (!cue || typeof cue !== "object") {
+			return { summary: "", steps: [] };
+		}
+		var inputByCh = {};
+		if (tpl && Array.isArray(tpl.inputs)) {
+			for (var ii = 0; ii < tpl.inputs.length; ii++) {
+				var inp = tpl.inputs[ii];
+				if (inp && typeof inp.ch === "number") inputByCh[inp.ch] = inp;
+			}
+		}
+		var outputByBus = {};
+		if (tpl && Array.isArray(tpl.outputs)) {
+			for (var oi = 0; oi < tpl.outputs.length; oi++) {
+				var outp = tpl.outputs[oi];
+				if (outp && outp.bus) outputByBus[outp.bus] = outp;
+			}
+		}
+		function chLabel(ch) {
+			var info = inputByCh[ch];
+			var chNum = "CH " + String(ch + 1).padStart(2, "0");
+			return info && info.name ? (info.name + " (" + chNum + ")") : chNum;
+		}
+		function busLabel(bus) {
+			var info = outputByBus[bus];
+			return (info && info.label) ? (info.label + " (" + bus + ")") : String(bus);
+		}
+
+		var chOrder = [];
+		var chPlan = {};
+		var busOrder = [];
+		var busPlan = {};
+		var sendSteps = [];
+
+		var acts = Array.isArray(cue.actions) ? cue.actions : [];
+		for (var ai = 0; ai < acts.length; ai++) {
+			var act = acts[ai];
+			if (!act || !act.type) continue;
+			if (act.type === "fader" && typeof act.ch === "number" && isFiniteNum(act.db)) {
+				if (!chPlan[act.ch]) { chPlan[act.ch] = { ch: act.ch, hasFader: false, db: null, hasMute: false, mute: null }; chOrder.push(act.ch); }
+				chPlan[act.ch].hasFader = true;
+				chPlan[act.ch].db = act.db;
+			} else if (act.type === "mute" && typeof act.ch === "number") {
+				if (!chPlan[act.ch]) { chPlan[act.ch] = { ch: act.ch, hasFader: false, db: null, hasMute: false, mute: null }; chOrder.push(act.ch); }
+				chPlan[act.ch].hasMute = true;
+				chPlan[act.ch].mute = Boolean(act.mute);
+			} else if (act.type === "bus_fader" && act.bus && isFiniteNum(act.db)) {
+				if (!busPlan[act.bus]) { busPlan[act.bus] = { bus: act.bus, hasFader: false, db: null, hasMute: false, mute: null }; busOrder.push(act.bus); }
+				busPlan[act.bus].hasFader = true;
+				busPlan[act.bus].db = act.db;
+			} else if (act.type === "bus_mute" && act.bus) {
+				if (!busPlan[act.bus]) { busPlan[act.bus] = { bus: act.bus, hasFader: false, db: null, hasMute: false, mute: null }; busOrder.push(act.bus); }
+				busPlan[act.bus].hasMute = true;
+				busPlan[act.bus].mute = Boolean(act.mute);
+			} else if (act.type === "send" && typeof act.ch === "number" && act.bus && isFiniteNum(act.db)) {
+				var modeTag = act.pre === true ? " (PRE)" : (act.pre === false ? " (POST)" : "");
+				sendSteps.push({
+					text: "Set " + chLabel(act.ch) + " \u2192 " + act.bus + " send to " + formatDbLabel(act.db) + modeTag,
+					ch: act.ch,
+					bus: act.bus,
+					targetDb: round1(act.db),
+					mute: null,
+					kind: "send"
+				});
+			}
+		}
+
+		var activeSteps = [];
+		var faderOnlySteps = [];
+		var muteOnlySteps = [];
+		var busSteps = [];
+		var isHoldPhase = cue.phase === "doors" || cue.phase === "placement" || cue.phase === "soundcheck";
+
+		for (var ci = 0; ci < chOrder.length; ci++) {
+			var cp = chPlan[chOrder[ci]];
+			var lbl = chLabel(cp.ch);
+			if (cp.hasFader && cp.hasMute) {
+				if (cp.mute === false) {
+					var verb = cp.db <= -18 ? "Dip " : "Raise ";
+					activeSteps.push({
+						text: verb + lbl + " fader to " + formatDbLabel(cp.db) + " & unmute",
+						ch: cp.ch,
+						bus: "LR",
+						targetDb: round1(cp.db),
+						mute: false,
+						kind: "fader_unmute"
+					});
+				} else {
+					var mVerb = cp.db <= -55 ? "Pull " : "Set ";
+					faderOnlySteps.push({
+						text: mVerb + lbl + " fader to " + formatDbLabel(cp.db) + " & mute",
+						ch: cp.ch,
+						bus: "LR",
+						targetDb: round1(cp.db),
+						mute: true,
+						kind: "fader_mute"
+					});
+				}
+			} else if (cp.hasFader) {
+				var fVerb = cp.db <= -18 ? "Dip " : "Set ";
+				faderOnlySteps.push({
+					text: fVerb + lbl + " fader to " + formatDbLabel(cp.db),
+					ch: cp.ch,
+					bus: "LR",
+					targetDb: round1(cp.db),
+					mute: null,
+					kind: "fader"
+				});
+			} else if (cp.hasMute) {
+				if (cp.mute === false) {
+					activeSteps.push({
+						text: "Unmute " + lbl,
+						ch: cp.ch,
+						bus: "LR",
+						targetDb: null,
+						mute: false,
+						kind: "mute"
+					});
+				} else {
+					muteOnlySteps.push({
+						text: (isHoldPhase ? "Keep " : "Mute ") + lbl + (isHoldPhase ? " muted" : ""),
+						ch: cp.ch,
+						bus: "LR",
+						targetDb: null,
+						mute: true,
+						kind: "mute"
+					});
+				}
+			}
+		}
+
+		for (var bi = 0; bi < busOrder.length; bi++) {
+			var bp = busPlan[busOrder[bi]];
+			var blbl = busLabel(bp.bus);
+			if (bp.hasFader && bp.hasMute) {
+				busSteps.push({
+					text: (bp.mute ? "Mute " : "Set ") + blbl + " to " + formatDbLabel(bp.db) + (bp.mute ? "" : " & unmute"),
+					ch: null,
+					bus: bp.bus,
+					targetDb: round1(bp.db),
+					mute: bp.mute,
+					kind: "bus_fader"
+				});
+			} else if (bp.hasFader) {
+				busSteps.push({
+					text: "Set " + blbl + " fader to " + formatDbLabel(bp.db),
+					ch: null,
+					bus: bp.bus,
+					targetDb: round1(bp.db),
+					mute: null,
+					kind: "bus_fader"
+				});
+			} else if (bp.hasMute) {
+				busSteps.push({
+					text: (bp.mute ? "Mute " : "Unmute ") + blbl,
+					ch: null,
+					bus: bp.bus,
+					targetDb: null,
+					mute: bp.mute,
+					kind: "bus_mute"
+				});
+			}
+		}
+
+		// Add target faders that were not already listed via explicit fader actions
+		var targetSteps = [];
+		var fTargets = (cue.targets && Array.isArray(cue.targets.faders)) ? cue.targets.faders : [];
+		for (var ti = 0; ti < fTargets.length; ti++) {
+			var ft = fTargets[ti];
+			if (!ft || typeof ft.ch !== "number") continue;
+			if (chPlan[ft.ch] && chPlan[ft.ch].hasFader) continue;
+			var tlbl = ft.label ? (ft.label + " (CH " + String(ft.ch + 1).padStart(2, "0") + ")") : chLabel(ft.ch);
+			var midDb = (isFiniteNum(ft.minDb) && isFiniteNum(ft.maxDb)) ? round1((ft.minDb + ft.maxDb) / 2) : null;
+			targetSteps.push({
+				text: "Set " + tlbl + " fader to " + (isFiniteNum(ft.minDb) && isFiniteNum(ft.maxDb) ? (formatDbLabel(ft.minDb) + ".." + formatDbLabel(ft.maxDb)) : "target level"),
+				ch: ft.ch,
+				bus: "LR",
+				targetDb: midDb,
+				mute: null,
+				kind: "target_fader"
+			});
+		}
+
+		var steps = activeSteps.concat(faderOnlySteps, targetSteps, busSteps, sendSteps, muteOnlySteps);
+
+		// Fallback to objectives when cue has no explicit fader/mute/bus/send actions
+		if (steps.length === 0 && Array.isArray(cue.objectives) && cue.objectives.length > 0) {
+			for (var obi = 0; obi < cue.objectives.length; obi++) {
+				var obj = cue.objectives[obi];
+				if (obj && obj.text) {
+					steps.push({
+						text: String(obj.text),
+						ch: null,
+						bus: null,
+						targetDb: null,
+						mute: null,
+						kind: "objective"
+					});
+				}
+			}
+		}
+
+		// Compose concise summary prioritizing live moves, then summarizing grouped mutes
+		var summaryParts = [];
+		var nonMuteSteps = activeSteps.concat(faderOnlySteps, targetSteps, busSteps, sendSteps);
+		for (var sp = 0; sp < nonMuteSteps.length && summaryParts.length < 3; sp++) {
+			summaryParts.push(nonMuteSteps[sp].text);
+		}
+		if (muteOnlySteps.length === 1) {
+			summaryParts.push(muteOnlySteps[0].text);
+		} else if (muteOnlySteps.length === 2 && summaryParts.length <= 2) {
+			summaryParts.push(muteOnlySteps[0].text);
+			summaryParts.push(muteOnlySteps[1].text);
+		} else if (muteOnlySteps.length >= 2) {
+			var firstLbl = chLabel(muteOnlySteps[0].ch);
+			summaryParts.push((isHoldPhase ? "Keep " : "Mute ") + firstLbl + " +" + (muteOnlySteps.length - 1) + " more muted");
+		}
+		if (summaryParts.length === 0 && steps.length > 0) {
+			for (var fs = 0; fs < steps.length && summaryParts.length < 3; fs++) {
+				summaryParts.push(steps[fs].text);
+			}
+		}
+
+		return {
+			summary: summaryParts.length > 0 ? summaryParts.join(" \u00b7 ") : "No manual fader or mute changes required.",
+			steps: steps
+		};
+	}
+
 	function applyCueActions(cue, explicitCtx, opts) {
 		if (!cue || !Array.isArray(cue.actions)) return [];
 		var o = opts || {};
+		var manualMix = Boolean(o.manualMixMode === true);
 		var ctx = getCtxSafe(explicitCtx);
 		var tel = o.telemetry || ns.telemetry || null;
 		var applied = [];
@@ -4366,15 +4656,19 @@ var SF = globalThis.SF = globalThis.SF || {};
 			var act = cue.actions[i];
 			if (!act || !act.type) continue;
 			if (act.type === "fader") {
+				if (manualMix) continue;
 				applyControlSafe(ctx, { control: "fader", ch: act.ch, db: act.db });
 				applied.push(act);
 			} else if (act.type === "mute") {
+				if (manualMix) continue;
 				applyControlSafe(ctx, { control: "mute", ch: act.ch, mute: Boolean(act.mute) });
 				applied.push(act);
 			} else if (act.type === "bus_fader") {
+				if (manualMix) continue;
 				applyControlSafe(ctx, { control: "bus_fader", bus: act.bus, db: act.db });
 				applied.push(act);
 			} else if (act.type === "bus_mute") {
+				if (manualMix) continue;
 				applyControlSafe(ctx, { control: "bus_mute", bus: act.bus, mute: Boolean(act.mute) });
 				applied.push(act);
 			} else if (act.type === "lr_assign") {
@@ -4407,10 +4701,12 @@ var SF = globalThis.SF = globalThis.SF || {};
 				if (typeof act.pre === "boolean") {
 					applyControlSafe(ctx, { control: "mix_pre_post", ch: act.ch, bus: act.bus, pre: act.pre });
 				}
-				if (isFiniteNum(act.db)) {
+				if (!manualMix && isFiniteNum(act.db)) {
 					applyControlSafe(ctx, { control: "send", ch: act.ch, bus: act.bus, db: act.db });
 				}
-				applied.push(act);
+				if (!manualMix || typeof act.assigned === "boolean" || typeof act.pre === "boolean") {
+					applied.push(act);
+				}
 			} else if (act.type === "source") {
 				applyResolvedSourceToStrip(ctx, act.ch, act.sourceId);
 				applied.push(act);
@@ -5246,6 +5542,12 @@ var SF = globalThis.SF = globalThis.SF || {};
 		var nowFn = typeof o.now === "function" ? o.now : function () { return Date.now(); };
 		var setIntervalFn = typeof o.setInterval === "function" ? o.setInterval : function (fn, ms) { return setInterval(fn, ms); };
 		var clearIntervalFn = typeof o.clearInterval === "function" ? o.clearInterval : function (id) { return clearInterval(id); };
+		var setTimeoutFn = typeof o.setTimeout === "function"
+			? o.setTimeout
+			: (typeof setTimeout === "function" ? function (fn, ms) { return setTimeout(fn, ms); } : null);
+		var clearTimeoutFn = typeof o.clearTimeout === "function"
+			? o.clearTimeout
+			: (typeof clearTimeout === "function" ? function (id) { return clearTimeout(id); } : null);
 		var storage = o.storage || null;
 		var tel = o.telemetry !== undefined ? o.telemetry : (ns.telemetry || null);
 		var scoreMod = o.score !== undefined ? o.score : (ns.score || null);
@@ -5353,22 +5655,41 @@ var SF = globalThis.SF = globalThis.SF || {};
 			];
 		}
 
+		function createIdlePhaseCountdown(totalSec) {
+			return {
+				active: false,
+				secondsLeft: 0,
+				totalSec: clamp(Math.round(Number(totalSec) || 3), 1, 10),
+				targetCueIdx: null,
+				fromPhase: null,
+				toPhase: null,
+				toPhaseLabel: "",
+				prepSummary: "",
+				prepSteps: [],
+				narratorPrep: "",
+				isGo: false
+			};
+		}
+
 		function createRpgState(tpl) {
+			var firstPrep = (tpl && Array.isArray(tpl.cues) && tpl.cues[0]) ? buildCueManualInstructions(tpl.cues[0], tpl) : { summary: "", steps: [] };
 			return {
 				chapter: 0,
 				phase: "idle",
 				phaseLabel: phaseToRpgLabel("idle"),
-				narratorLine: "Standby in the FOH booth. Press GO to begin " + (tpl ? tpl.name : "the show") + ".",
+				narratorLine: "Standby in the FOH booth. Press GO to begin " + (tpl ? tpl.name : "the show") + ". Faders remain under your manual control.",
 				narratorHistory: [],
 				objectives: [],
 				toastQueue: [],
 				xpEarned: 0,
 				level: 1,
-				statusText: "Standby — Press GO to start",
+				statusText: "Standby \u2014 Press GO to start",
 				completedKeys: {},
 				objectivesCompleted: 0,
 				objectivesTotal: countTemplateObjectives(tpl),
-				lastPhase: "idle"
+				lastPhase: "idle",
+				nextPrepSummary: firstPrep.summary,
+				nextPrepSteps: firstPrep.steps
 			};
 		}
 
@@ -5427,11 +5748,29 @@ var SF = globalThis.SF = globalThis.SF || {};
 		}
 
 		var persistedAmb = (persisted.ambience && typeof persisted.ambience === "object") ? persisted.ambience : {};
+		var persistedCountdown = (persisted.countdownConfig && typeof persisted.countdownConfig === "object") ? persisted.countdownConfig : {};
+		var initCountdownConfig = {
+			enabled: (typeof o.phaseCountdownEnabled === "boolean")
+				? o.phaseCountdownEnabled
+				: (typeof persistedCountdown.enabled === "boolean" ? persistedCountdown.enabled : (typeof window !== "undefined")),
+			seconds: clamp(Math.round(Number(o.phaseCountdownSec !== undefined ? o.phaseCountdownSec : persistedCountdown.seconds) || 3), 1, 10),
+			audioEnabled: o.phaseCountdownAudio !== undefined
+				? (o.phaseCountdownAudio !== false)
+				: (persistedCountdown.audioEnabled !== undefined ? persistedCountdown.audioEnabled !== false : true),
+			voiceEnabled: o.phaseCountdownVoice !== undefined
+				? Boolean(o.phaseCountdownVoice)
+				: Boolean(persistedCountdown.voiceEnabled)
+		};
 		var state = {
 			templateId: initialTplId,
 			template: initialTpl,
 			status: "idle", // idle | running | paused | completed
 			mode: (o.mode === "practice" || persisted.mode === "practice") ? "practice" : "rehearsal",
+			manualMixMode: (o.manualMixMode !== undefined)
+				? Boolean(o.manualMixMode)
+				: (typeof persisted.manualMixMode === "boolean" ? persisted.manualMixMode : true),
+			countdownConfig: initCountdownConfig,
+			phaseCountdown: createIdlePhaseCountdown(initCountdownConfig.seconds),
 			currentIndex: -1,
 			elapsedSec: 0,
 			cueElapsedSec: 0,
@@ -5459,6 +5798,8 @@ var SF = globalThis.SF = globalThis.SF || {};
 		};
 
 		var timerId = null;
+		var countdownIntervalId = null;
+		var goClearTimerId = null;
 		var lastTickMs = null;
 		var listeners = [];
 		var busUnsubs = [];
@@ -5515,7 +5856,9 @@ var SF = globalThis.SF = globalThis.SF || {};
 				statusText: r.statusText,
 				objectivesCompleted: r.objectivesCompleted,
 				objectivesTotal: r.objectivesTotal,
-				pttChannels: getPttChannels(state.template, ctx)
+				pttChannels: getPttChannels(state.template, ctx),
+				nextPrepSummary: String(r.nextPrepSummary || ""),
+				nextPrepSteps: deepClone(r.nextPrepSteps || [])
 			};
 		}
 
@@ -5738,10 +6081,39 @@ var SF = globalThis.SF = globalThis.SF || {};
 			return changed;
 		}
 
+		function refreshPrepInstructions() {
+			var r = state.rpg;
+			if (!r) return { summary: "", steps: [] };
+			if (state.status === "completed" || !state.manualMixMode) {
+				r.nextPrepSummary = "";
+				r.nextPrepSteps = [];
+				return { summary: "", steps: [] };
+			}
+			var targetCue = (state.status === "idle")
+				? ((state.template && Array.isArray(state.template.cues) && state.template.cues[0]) || null)
+				: getCurrentCue();
+			if (!targetCue) {
+				r.nextPrepSummary = "";
+				r.nextPrepSteps = [];
+				return { summary: "", steps: [] };
+			}
+			var prep = buildCueManualInstructions(targetCue, state.template);
+			var nextCue = (state.status !== "idle") ? getNextCue() : null;
+			var summary = prep.summary;
+			if (nextCue && nextCue.phase !== targetCue.phase) {
+				summary = summary + " \u00b7 Next (" + phaseToRpgLabel(nextCue.phase) + "): " + (nextCue.title || nextCue.id);
+			}
+			r.nextPrepSummary = summary;
+			r.nextPrepSteps = prep.steps;
+			return prep;
+		}
+
 		function persist() {
 			writePersistedState({
 				lastTemplateId: state.templateId,
 				mode: state.mode,
+				manualMixMode: Boolean(state.manualMixMode),
+				countdownConfig: deepClone(state.countdownConfig),
 				currentIndex: state.currentIndex,
 				status: state.status === "running" ? "paused" : state.status,
 				checked: state.checked,
@@ -5801,6 +6173,9 @@ var SF = globalThis.SF = globalThis.SF || {};
 				status: state.status,
 				phase: computePhase(state.status, curCue),
 				mode: state.mode,
+				manualMixMode: Boolean(state.manualMixMode),
+				countdownConfig: deepClone(state.countdownConfig),
+				phaseCountdown: deepClone(state.phaseCountdown),
 				currentIndex: state.currentIndex,
 				currentCue: curCue,
 				nextCue: getNextCue(),
@@ -6157,11 +6532,34 @@ var SF = globalThis.SF = globalThis.SF || {};
 			busUnsubs = [];
 		}
 
+		function triggerCountdownAudio(step, label) {
+			if (!state.countdownConfig.audioEnabled) return;
+			if (ns.audio && typeof ns.audio.playCountdownCue === "function") {
+				try {
+					ns.audio.playCountdownCue(step, label, {
+						voiceEnabled: Boolean(state.countdownConfig.voiceEnabled)
+					});
+				} catch (e) {}
+			}
+		}
+
+		function clearCountdownTimers() {
+			if (countdownIntervalId !== null) {
+				clearIntervalFn(countdownIntervalId);
+				countdownIntervalId = null;
+			}
+			if (goClearTimerId !== null) {
+				if (clearTimeoutFn) clearTimeoutFn(goClearTimerId);
+				goClearTimerId = null;
+			}
+		}
+
 		function stopTimer() {
 			if (timerId !== null) {
 				clearIntervalFn(timerId);
 				timerId = null;
 			}
+			clearCountdownTimers();
 			lastTickMs = null;
 		}
 
@@ -6347,6 +6745,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			applyCueActions(cue, ctx, {
 				telemetry: tel,
 				skipActionMarkers: true,
+				manualMixMode: Boolean(state.manualMixMode),
 				preserveRig: Boolean(state.preserveRigSession || (state.template && (state.template.preserveRig || state.template.adapted))),
 				template: state.template
 			});
@@ -6361,7 +6760,11 @@ var SF = globalThis.SF = globalThis.SF || {};
 			if (nextPhase !== prevPhase || idx === 0) {
 				pushToast("phase", state.rpg.phaseLabel, cue.title || ("Chapter " + (idx + 1)), 0);
 			}
+			var cuePrep = refreshPrepInstructions();
 			var introLine = cue.narratorIntro || cue.description || ("Chapter " + (idx + 1) + ": " + (cue.title || ""));
+			if (state.manualMixMode && cuePrep && cuePrep.steps && cuePrep.steps.length > 0 && cuePrep.summary) {
+				introLine = introLine + " \u2014 Manual faders: " + cuePrep.summary;
+			}
 			pushNarrator("Narrator", introLine, "cue", nextPhase);
 
 			if (cue.scenarioId && SCENARIOS[cue.scenarioId]) {
@@ -6408,6 +6811,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			var lo = loadOpts || {};
 			stopTimer();
 			stopTelemetryIfActive();
+			state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
 			state.templateId = tpl.id;
 			state.template = tpl;
 			state.status = "idle";
@@ -6433,11 +6837,13 @@ var SF = globalThis.SF = globalThis.SF || {};
 			state.rigInspection = inspectRigAndSources(getCtx());
 			state.rigInspection.adapted = Boolean(lo.adaptToRig || state.template.adapted || state.preserveRigSession);
 			state.rpg = createRpgState(state.template);
+			refreshPrepInstructions();
 			state.ambience.enabled = false;
 			state.ambience.profile = "hvac_empty";
 			applyAmbience(getCtx(), state.ambience);
 			emitRpg();
 			persist();
+			notify("show:countdown");
 			notify("show:state");
 			return getDerivedState();
 		}
@@ -6459,6 +6865,8 @@ var SF = globalThis.SF = globalThis.SF || {};
 			state.soundcheck.active = false;
 			state.soundcheck.activeTestCh = null;
 			stopTimer();
+			var hadCountdown = Boolean(state.phaseCountdown.active || state.phaseCountdown.isGo);
+			state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
 			var finishedRun = stopTelemetryIfActive();
 			state.status = "completed";
 			state.endedAt = new Date(nowFn()).toISOString();
@@ -6468,9 +6876,11 @@ var SF = globalThis.SF = globalThis.SF || {};
 			state.rpg.phase = "completed";
 			state.rpg.phaseLabel = phaseToRpgLabel("completed");
 			state.rpg.lastPhase = "completed";
+			state.rpg.nextPrepSummary = "";
+			state.rpg.nextPrepSteps = [];
 			var epilogueText = "Epilogue: Show complete! Earned " + state.rpg.xpEarned + " XP (Level " + state.rpg.level + ") with " + state.rpg.objectivesCompleted + "/" + state.rpg.objectivesTotal + " objectives.";
 			pushNarrator("Narrator", epilogueText, "epilogue", "completed");
-			pushToast("epilogue", "EPILOGUE — Show Complete", epilogueText, 0);
+			pushToast("epilogue", "EPILOGUE \u2014 Show Complete", epilogueText, 0);
 			updateRpgStatusText();
 			emitRpg();
 
@@ -6488,13 +6898,180 @@ var SF = globalThis.SF = globalThis.SF || {};
 				lastTelemetryRun: finishedRun || state.lastTelemetryRun
 			}, { score: scoreMod, telemetryRun: finishedRun || state.lastTelemetryRun });
 			persist();
+			if (hadCountdown) notify("show:countdown");
 			notify("show:completed");
 			return getDerivedState();
 		}
 
-		function go() {
+		function setManualMixMode(enabled) {
+			state.manualMixMode = Boolean(enabled);
+			refreshPrepInstructions();
+			emitRpg();
+			persist();
+			notify("show:state");
+			return getDerivedState();
+		}
+
+		function setPhaseCountdownConfig(patch) {
+			var p = (patch && typeof patch === "object") ? patch : {};
+			var cfg = state.countdownConfig;
+			if (typeof p.enabled === "boolean") cfg.enabled = p.enabled;
+			if (p.seconds !== undefined && isFiniteNum(Number(p.seconds))) {
+				cfg.seconds = clamp(Math.round(Number(p.seconds)), 1, 10);
+			}
+			if (typeof p.audioEnabled === "boolean") cfg.audioEnabled = p.audioEnabled;
+			if (typeof p.voiceEnabled === "boolean") cfg.voiceEnabled = p.voiceEnabled;
+			if (!cfg.enabled && state.phaseCountdown.active) {
+				clearCountdownTimers();
+				state.phaseCountdown = createIdlePhaseCountdown(cfg.seconds);
+			} else if (!state.phaseCountdown.active && !state.phaseCountdown.isGo) {
+				state.phaseCountdown.totalSec = cfg.seconds;
+			}
+			persist();
+			notify("show:countdown");
+			notify("show:state");
+			return getDerivedState();
+		}
+
+		function commitCountdownGo(showBriefGo) {
+			var pc = state.phaseCountdown;
+			var targetIdx = pc.targetCueIdx;
+			var toPhaseLabel = pc.toPhaseLabel;
+			var fromPhase = pc.fromPhase;
+			var toPhase = pc.toPhase;
+			var totalSec = pc.totalSec;
+			var prepSummary = pc.prepSummary;
+			var prepSteps = pc.prepSteps;
+			var narratorPrep = pc.narratorPrep;
+			clearCountdownTimers();
+
+			triggerCountdownAudio(0, toPhaseLabel);
+			if (showBriefGo) {
+				state.phaseCountdown = {
+					active: false,
+					secondsLeft: 0,
+					totalSec: totalSec,
+					targetCueIdx: null,
+					fromPhase: fromPhase,
+					toPhase: toPhase,
+					toPhaseLabel: toPhaseLabel,
+					prepSummary: prepSummary,
+					prepSteps: prepSteps,
+					narratorPrep: narratorPrep,
+					isGo: true
+				};
+			} else {
+				state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
+			}
+
+			if (targetIdx !== null && state.template && targetIdx >= 0 && targetIdx < state.template.cues.length) {
+				if (state.status === "paused") {
+					state.status = "running";
+					startTimer();
+				} else if (state.status === "idle" || state.status === "completed") {
+					state.status = "running";
+					attachBusListeners();
+					startTelemetryIfNeeded();
+					startTimer();
+				}
+				activateCue(targetIdx);
+			}
+			notify("show:countdown");
+			notify("show:cue");
+
+			if (showBriefGo && setTimeoutFn) {
+				goClearTimerId = setTimeoutFn(function () {
+					goClearTimerId = null;
+					if (state.phaseCountdown.isGo) {
+						state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
+						notify("show:countdown");
+					}
+				}, 600);
+				if (goClearTimerId && typeof goClearTimerId.unref === "function") {
+					goClearTimerId.unref();
+				}
+			}
+		}
+
+		function startPhaseCountdown(targetCueIdx, cdOpts) {
+			if (!state.template || !Array.isArray(state.template.cues) || typeof targetCueIdx !== "number" || !Number.isInteger(targetCueIdx) || targetCueIdx < 0 || targetCueIdx >= state.template.cues.length) {
+				return getDerivedState();
+			}
+			clearCountdownTimers();
+			var co = (cdOpts && typeof cdOpts === "object") ? cdOpts : {};
+			var sec = isFiniteNum(co.seconds) ? clamp(Math.round(co.seconds), 1, 10) : state.countdownConfig.seconds;
+			var curCue = getCurrentCue();
+			var targetCue = state.template.cues[targetCueIdx];
+			var fromPhase = computePhase(state.status, curCue);
+			var toPhase = (targetCue && VALID_PHASE_SET[targetCue.phase]) ? targetCue.phase : "show";
+			var toPhaseLabel = phaseToRpgLabel(toPhase);
+			var prep = buildCueManualInstructions(targetCue, state.template);
+			var narratorPrep = "Standby for " + toPhaseLabel + " in " + sec + "s" + (prep.summary ? (" \u2014 " + prep.summary) : "");
+
+			state.phaseCountdown = {
+				active: true,
+				secondsLeft: sec,
+				totalSec: sec,
+				targetCueIdx: targetCueIdx,
+				fromPhase: fromPhase,
+				toPhase: toPhase,
+				toPhaseLabel: toPhaseLabel,
+				prepSummary: prep.summary,
+				prepSteps: prep.steps,
+				narratorPrep: narratorPrep,
+				isGo: false
+			};
+			state.rpg.nextPrepSummary = prep.summary;
+			state.rpg.nextPrepSteps = prep.steps;
+			pushNarrator("Stage Manager", narratorPrep, "countdown", toPhase);
+			emitRpg();
+			triggerCountdownAudio(sec, toPhaseLabel);
+			notify("show:countdown");
+
+			countdownIntervalId = setIntervalFn(function () {
+				if (!state.phaseCountdown.active) {
+					clearCountdownTimers();
+					return;
+				}
+				var nextLeft = state.phaseCountdown.secondsLeft - 1;
+				if (nextLeft > 0) {
+					state.phaseCountdown.secondsLeft = nextLeft;
+					triggerCountdownAudio(nextLeft, state.phaseCountdown.toPhaseLabel);
+					notify("show:countdown");
+					return;
+				}
+				commitCountdownGo(true);
+			}, 1000);
+			return getDerivedState();
+		}
+
+		function skipCountdown() {
+			if (!state.phaseCountdown.active) return getDerivedState();
+			commitCountdownGo(false);
+			return getDerivedState();
+		}
+
+		function cancelCountdown() {
+			var wasActive = Boolean(state.phaseCountdown.active || state.phaseCountdown.isGo);
+			clearCountdownTimers();
+			state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
+			if (wasActive) {
+				refreshPrepInstructions();
+				emitRpg();
+			}
+			notify("show:countdown");
+			return getDerivedState();
+		}
+
+		function go(goOpts) {
+			var goOptions = (goOpts && typeof goOpts === "object") ? goOpts : {};
 			if (!state.template || state.template.cues.length === 0) return getDerivedState();
+			if (state.phaseCountdown.active && !goOptions.immediate) {
+				return skipCountdown();
+			}
 			if (state.status === "idle" || state.status === "completed") {
+				clearCountdownTimers();
+				state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
 				state.cueObservations = {};
 				state.markers = [];
 				state.scenarios = { active: [], resolved: [], scoreBonus: 0 };
@@ -6513,14 +7090,25 @@ var SF = globalThis.SF = globalThis.SF || {};
 				notify("show:cue");
 				return getDerivedState();
 			}
+			var nextIdx = state.currentIndex + 1;
+			if (nextIdx >= state.template.cues.length) {
+				clearCountdownTimers();
+				state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
+				return complete();
+			}
+			var curCue = getCurrentCue();
+			var curPhase = (curCue && curCue.phase) || computePhase(state.status, curCue);
+			var targetCue = state.template.cues[nextIdx];
+			var targetPhase = (targetCue && targetCue.phase) || "show";
+			if (state.countdownConfig.enabled && !goOptions.immediate && targetPhase !== curPhase) {
+				return startPhaseCountdown(nextIdx);
+			}
+			clearCountdownTimers();
+			state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
 			// If paused or running: advance to next cue, or finish on last cue
 			if (state.status === "paused") {
 				state.status = "running";
 				startTimer();
-			}
-			var nextIdx = state.currentIndex + 1;
-			if (nextIdx >= state.template.cues.length) {
-				return complete();
 			}
 			activateCue(nextIdx);
 			notify("show:cue");
@@ -6529,12 +7117,16 @@ var SF = globalThis.SF = globalThis.SF || {};
 
 		function prev() {
 			if (!state.template || state.currentIndex < 0) return getDerivedState();
+			var hadCountdown = Boolean(state.phaseCountdown.active || state.phaseCountdown.isGo);
+			clearCountdownTimers();
+			state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
 			var targetIdx = Math.max(0, state.currentIndex - 1);
 			if (state.status === "completed") {
 				state.status = "running";
 				startTimer();
 			}
 			activateCue(targetIdx);
+			if (hadCountdown) notify("show:countdown");
 			notify("show:cue");
 			return getDerivedState();
 		}
@@ -6543,11 +7135,15 @@ var SF = globalThis.SF = globalThis.SF || {};
 			if (state.status !== "running") return getDerivedState();
 			var cur = getCurrentCue();
 			if (cur) captureCtxSample(cur.id);
+			var hadCountdown = Boolean(state.phaseCountdown.active || state.phaseCountdown.isGo);
 			stopTimer();
+			state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
 			state.status = "paused";
+			refreshPrepInstructions();
 			updateRpgStatusText();
 			emitRpg();
 			persist();
+			if (hadCountdown) notify("show:countdown");
 			notify("show:state");
 			return getDerivedState();
 		}
@@ -6571,12 +7167,16 @@ var SF = globalThis.SF = globalThis.SF || {};
 
 		var PHASE_SEQUENCE = ["placement", "soundcheck", "doors", "show", "outro"];
 
-		function advancePhase() {
+		function advancePhase(advOpts) {
+			var ao = (advOpts && typeof advOpts === "object") ? advOpts : {};
 			if (!state.template || !Array.isArray(state.template.cues) || state.template.cues.length === 0) {
 				return getDerivedState();
 			}
+			if (state.phaseCountdown.active && !ao.immediate) {
+				return skipCountdown();
+			}
 			if (state.status === "idle" || state.status === "completed") {
-				return go();
+				return go(ao);
 			}
 			var cur = getCurrentCue();
 			var curPhase = (cur && cur.phase) || computePhase(state.status, cur);
@@ -6586,6 +7186,9 @@ var SF = globalThis.SF = globalThis.SF || {};
 				var targetPhase = PHASE_SEQUENCE[p];
 				for (var i = Math.max(0, state.currentIndex + 1); i < cues.length; i++) {
 					if (cues[i] && cues[i].phase === targetPhase) {
+						if (state.countdownConfig.enabled && !ao.immediate && targetPhase !== curPhase) {
+							return startPhaseCountdown(i);
+						}
 						return jumpTo(i);
 					}
 				}
@@ -6638,6 +7241,9 @@ var SF = globalThis.SF = globalThis.SF || {};
 				}
 			}
 			if (idx < 0 || idx >= state.template.cues.length) return getDerivedState();
+			var hadCountdown = Boolean(state.phaseCountdown.active || state.phaseCountdown.isGo);
+			clearCountdownTimers();
+			state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
 			if (state.status === "idle" || state.status === "completed") {
 				state.soundcheck = createSoundcheckState(state.template);
 				state.rpg = createRpgState(state.template);
@@ -6650,6 +7256,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			state.status = "running";
 			activateCue(idx);
 			startTimer();
+			if (hadCountdown) notify("show:countdown");
 			notify("show:cue");
 			return getDerivedState();
 		}
@@ -6658,6 +7265,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			var ro = restartOpts || {};
 			stopTimer();
 			stopTelemetryIfActive();
+			state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
 			state.status = "idle";
 			state.currentIndex = -1;
 			state.elapsedSec = 0;
@@ -6672,6 +7280,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			state.endedAt = null;
 			state.soundcheck = createSoundcheckState(state.template);
 			state.rpg = createRpgState(state.template);
+			refreshPrepInstructions();
 			state.ambience.enabled = false;
 			state.ambience.profile = "hvac_empty";
 			applyAmbience(getCtx(), state.ambience);
@@ -6682,6 +7291,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			state.rigInspection.adapted = Boolean(state.preserveRigSession || (state.template && state.template.adapted));
 			emitRpg();
 			persist();
+			notify("show:countdown");
 			notify("show:state");
 			return getDerivedState();
 		}
@@ -6778,6 +7388,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 							if (scNext >= state.template.cues.length) {
 								return complete();
 							}
+							if (state.phaseCountdown.active && state.phaseCountdown.targetCueIdx === scNext) {
+								notify("show:tick");
+								return getDerivedState();
+							}
 							activateCue(scNext);
 							notify("show:cue");
 							return getDerivedState();
@@ -6785,18 +7399,35 @@ var SF = globalThis.SF = globalThis.SF || {};
 						// Rehearsal mode: expired flips true at 0s without auto-advancing
 						notify("show:tick");
 						return getDerivedState();
+					} else if (state.mode === "practice" && state.countdownConfig.enabled && !state.phaseCountdown.active && !state.phaseCountdown.isGo) {
+						var scUpcoming = state.currentIndex + 1;
+						var scNextCue = (state.template && state.template.cues) ? state.template.cues[scUpcoming] : null;
+						if (scNextCue && scNextCue.phase !== cur.phase && rem > 0 && rem <= state.countdownConfig.seconds) {
+							startPhaseCountdown(scUpcoming);
+						}
 					}
 				}
 				captureCtxSample(cur.id);
 				evaluateRpgObjectives();
-				if (state.mode === "practice" && state.cueElapsedSec >= cur.duration) {
+				if (state.mode === "practice") {
 					var nextIdx = state.currentIndex + 1;
-					if (nextIdx >= state.template.cues.length) {
-						return complete();
+					var nextCueObj = (state.template && state.template.cues) ? state.template.cues[nextIdx] : null;
+					var remCur = cur.duration - state.cueElapsedSec;
+					if (nextCueObj && nextCueObj.phase !== cur.phase && state.countdownConfig.enabled && !state.phaseCountdown.active && !state.phaseCountdown.isGo && remCur > 0 && remCur <= state.countdownConfig.seconds) {
+						startPhaseCountdown(nextIdx);
 					}
-					activateCue(nextIdx);
-					notify("show:cue");
-					return getDerivedState();
+					if (state.cueElapsedSec >= cur.duration) {
+						if (nextIdx >= state.template.cues.length) {
+							return complete();
+						}
+						if (state.phaseCountdown.active && state.phaseCountdown.targetCueIdx === nextIdx) {
+							notify("show:tick");
+							return getDerivedState();
+						}
+						activateCue(nextIdx);
+						notify("show:cue");
+						return getDerivedState();
+					}
 				}
 			}
 			notify("show:tick");
@@ -7108,6 +7739,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 
 		function dispose() {
 			stopTimer();
+			state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
 			detachBusListeners();
 			detachSoftKeyListener();
 			listeners = [];
@@ -7129,6 +7761,11 @@ var SF = globalThis.SF = globalThis.SF || {};
 			restart: restart,
 			complete: complete,
 			setMode: setMode,
+			setManualMixMode: setManualMixMode,
+			setPhaseCountdownConfig: setPhaseCountdownConfig,
+			startPhaseCountdown: startPhaseCountdown,
+			skipCountdown: skipCountdown,
+			cancelCountdown: cancelCountdown,
 			toggleChecklist: toggleChecklist,
 			readMic: readMic,
 			readNextMic: readNextMic,
@@ -7187,6 +7824,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 		buildPracticeShowFromRig: buildPracticeShowFromRig,
 		adaptTemplateToRig: adaptTemplateToRig,
 		applyTemplate: applyTemplate,
+		buildCueManualInstructions: buildCueManualInstructions,
 		applyCueActions: applyCueActions,
 		gradeCue: gradeCue,
 		buildShowReport: buildShowReport,

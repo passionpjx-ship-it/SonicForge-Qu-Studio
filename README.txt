@@ -1,4 +1,4 @@
-SonicForge Qu Studio v3.0 — Standalone Local Desktop Application
+SonicForge Qu Studio v3.1 — Standalone Local Desktop Application
 ================================================================
 
 Everything you need to run SonicForge Qu Studio offline on your computer and
@@ -51,6 +51,43 @@ The Allen & Heath Qu-16/24/32/Pac/SB accepts ONLY ONE TCP MIDI connection at a
 time on port 51325. Close Qu-Pad, Mixing Station, or A&H MIDI Control before
 connecting. If SonicForge reports "contention" (closed in <0.75s with 0 MIDI
 bytes), another app is holding the mixer's TCP port.
+
+What's New in SonicForge Qu Studio v3.1
+---------------------------------------
+1. Closed-Loop Line / DI / Playback Input Modeling
+   - Adds `direct_line`, `di_box`, and `playback_stereo` non-microphone input
+     models (grouped under `closed_loop_line` in `SF.acoustics.MIC_CATEGORIES`)
+     and the shared `SF.acoustics.isClosedLoopInput(micIdOrSpec, strip)` helper.
+   - Laptops, DI boxes, walk-in music, video feeds, and playback channels are
+     immune to acoustic feedback, open-mic `NOM` counting, stage bleed
+     (`-72 dB`), mic coloration (flat `0 dB`), and room-pickup floor noise,
+     while preamp gain staging and AnalogIQ soft-clipping (`CLIP`) stay active.
+   - First-person Qu-24 processing displays a sky-blue `LINE / DI · NO FEEDBACK`
+     badge (`venue-fp-gbf-badge`) and suppresses false `FBK`/ring markers.
+
+2. First-Person FOH Objectives & Narrator Pop-Up (Windowed + Fullscreen)
+   - Renders `venue-fp-objectives-popup` (phase pill, `LV / XP`, minimize/expand
+     toggle, live Narrator callout, Manual Faders prep steps, objectives
+     checklist, and `GO` / `Next Phase` actions) inside the 3D viewport in FOH,
+     Wedge, and Balcony first-person POVs, including inside `.sf-v3d-fullscreen`.
+   - The global `rpg-objective-popup` yields cleanly while fullscreen show lock
+     is active so no duplicate popup appears behind the simulator.
+
+3. Visual & Audible Phase Countdown (`3..2..1..GO!`)
+   - Transitions across show phases trigger a centered viewport countdown
+     overlay (`venue-phase-countdown`) with narrator prep guidance, `GO Now`
+     skip (`venue-countdown-skip`), and `Cancel`, plus an inline Show tab banner
+     (`show-phase-countdown`) and `Countdown` / `Audio Cue` toggles.
+   - Synthesizes clean rising WebAudio pips (`784 / 880 / 988 Hz`) and a major-
+     fifth `GO!` chime (`1046.5 + 1568 Hz`) via `SF.audio.playCountdownCue`,
+     with optional Web Speech voice cueing (`voiceEnabled`).
+
+4. Manual-Fader Narrator Transitions (`manualMixMode = true` Default)
+   - Show and procedural cue transitions preserve engineer control by default:
+     faders, mutes, bus masters, and send levels are never moved automatically.
+   - The Narrator and Manual Faders prep chips direct the engineer on exactly
+     which faders and mutes to move next; toggle `Manual Faders`
+     (`show-manual-mix-toggle`) to switch between manual and auto cue playback.
 
 What's New in SonicForge Qu Studio v3.0
 ---------------------------------------

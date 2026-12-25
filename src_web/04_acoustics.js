@@ -166,6 +166,10 @@ function computeAcoustics(params) {
 	const idealDelayMs = Math.round((room.l * 0.6 / 343) * 1000);
 	const delayErrMs = Math.abs(mtxDelayMs - idealDelayMs);
 	const vox = strips[3];
+	const voxClosedLoop = Boolean(
+		vox && SF.acoustics && typeof SF.acoustics.isClosedLoopInput === "function" &&
+		SF.acoustics.isClosedLoopInput(vox.micId || (micPattern === "direct" ? "direct_line" : null), vox)
+	);
 	const patFactor = micPattern === "omni" ? 1.42 : micPattern === "condenser" ? 1.18 : micPattern === "supercardioid" ? 0.92 : 0.85;
 	const wedgeFactor = wedgeProfile === "horn15" ? 1.18 : 0.95;
 	// BUG FIX: read M1 monitor bus GEQ cuts first instead of LR-only geqCuts
@@ -181,8 +185,10 @@ function computeAcoustics(params) {
 	const drillBoost = ringDrillActive ? 1.55 : 1;
 	const sendM1 = vox?.sends?.M1 ?? -20;
 	const sendNorm = Math.max(0, (sendM1 + 60) / 70) * m1Trim * drillBoost;
-	const loopGain = !vox || vox.mute ? 0.04 : Math.min(1.45, Math.max(0.01, sendNorm * preampFactor * patFactor * wedgeFactor * totalEqRelief * (1 + rt60 * 0.14)));
-	const gbfDb = (1 - loopGain) * 16;
+	const loopGain = voxClosedLoop
+		? 0.01
+		: (!vox || vox.mute ? 0.04 : Math.min(1.45, Math.max(0.01, sendNorm * preampFactor * patFactor * wedgeFactor * totalEqRelief * (1 + rt60 * 0.14))));
+	const gbfDb = voxClosedLoop ? 48 : (1 - loopGain) * 16;
 	const lrMaster = busMasters.LR ?? { fader: 0, mute: false, pafl: false };
 	const fohSpl = lrMaster.mute ? 54 : Math.round(92 + lrMaster.fader * 0.7);
 	const wedgeSpl = m1Master.mute || !vox || vox.mute ? 55 : Math.round(94 + (sendM1 + 12) * 0.65 + m1Master.fader * 0.6);
@@ -194,7 +200,7 @@ function computeAcoustics(params) {
 		delayErrMs,
 		loopGain: Number(loopGain.toFixed(3)),
 		gbfDb: Number(gbfDb.toFixed(1)),
-		ringAlert: loopGain >= 0.95
+		ringAlert: !voxClosedLoop && loopGain >= 0.95
 	};
 }
 

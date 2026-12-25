@@ -552,6 +552,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 
 	function isCondenserInput(inp) {
 		if (!inp) return false;
+		if (inp.closedLoop === true || inp.inputType === "line" || inp.inputType === "di" || inp.micId === "direct_line" || inp.micId === "di_box" || inp.micId === "playback_stereo") return false;
 		if (inp.phantom === true) return true;
 		var m = String(inp.micId || "");
 		return CONDENSER_MIC_RE.test(m) && inp.cat !== "fx";
@@ -1137,13 +1138,14 @@ var SF = globalThis.SF = globalThis.SF || {};
 			posY = round1(stageGeo.stageY + 1.8);
 			posZ = round1(clamp(stageGeo.stageZ + Math.min(8, stageGeo.l * 0.35), -stageGeo.l * 0.4, stageGeo.l * 0.4));
 		}
+		var isClosedSpec = Boolean(spec.closedLoop === true || spec.inputType === "line" || spec.inputType === "di" || spec.micId === "direct_line" || spec.micId === "di_box" || spec.micId === "playback_stereo");
 		var out = {
 			ch: ch,
 			name: spec.name,
 			cat: spec.cat,
 			color: CATEGORY_COLORS[spec.cat] || CATEGORY_COLORS.inst,
 			sourceId: getValidSourceId(spec.sourceId, "vox_baritone_spoken"),
-			micId: getValidMicId(spec.micId, "sm58"),
+			micId: getValidMicId(spec.micId, isClosedSpec ? "pzm_boundary" : "sm58"),
 			gain: isFiniteNum(spec.gain) ? spec.gain : 24,
 			phantom: Boolean(spec.phantom),
 			pad: Boolean(spec.pad),
@@ -1158,6 +1160,8 @@ var SF = globalThis.SF = globalThis.SF || {};
 			sends: spec.sends || {}
 		};
 		if (spec.pushToTalk) out.pushToTalk = true;
+		if (spec.inputType) out.inputType = spec.inputType;
+		if (typeof spec.closedLoop === "boolean") out.closedLoop = spec.closedLoop;
 		return out;
 	}
 
@@ -1183,8 +1187,8 @@ var SF = globalThis.SF = globalThis.SF || {};
 			rawSpecs.push({ name: "Podium", cat: "vox", sourceId: "vox_baritone_spoken", micId: rng.pick(arch.podiumMics), pushToTalk: true, gain: 26, phantom: true, hpf: true, hpfHz: 120, roleNote: "Shure PTT podium gooseneck", sends: buildSends(busList, { M1: { db: -18, pre: true, assigned: true }, M2: { db: -12, pre: true, assigned: true }, M3: { db: -16, pre: true, assigned: true }, GRP1: { db: 0, pre: false, assigned: true }, MTX2: { db: -6, pre: false, assigned: true } }) });
 			rawSpecs.push({ name: "Keynote", cat: "vox", sourceId: "vox_lead_soprano", micId: rng.pick(["shure_mx153", "shure_mx150", "shure_tl47"]), gain: 26, phantom: true, hpf: true, hpfHz: 120, roleNote: "Keynote presenter earset/lav", sends: buildSends(busList, { M1: { db: -20, pre: true, assigned: true }, M2: { db: -12, pre: true, assigned: true }, M3: { db: -16, pre: true, assigned: true }, FX1: { db: -22, pre: false, assigned: true }, GRP1: { db: 0, pre: false, assigned: true }, MTX1: { db: -6, pre: false, assigned: true }, MTX2: { db: -6, pre: false, assigned: true } }) });
 			rawSpecs.push({ name: "QA Run", cat: "vox", sourceId: "vox_baritone_spoken", micId: "sm58", gain: 26, phantom: false, hpf: true, hpfHz: 100, roleNote: "Audience Q&A handheld mic", sends: buildSends(busList, { M1: { db: -24, pre: true, assigned: true }, M4: { db: -12, pre: true, assigned: true }, MTX1: { db: -6, pre: false, assigned: true }, MTX2: { db: -6, pre: false, assigned: true } }) });
-			rawSpecs.push({ name: "WalkIn", cat: "fx", sourceId: "warm_pad_amaj7", micId: "pzm_boundary", gain: 14, phantom: false, hpf: true, hpfHz: 40, fader: -12, mute: false, roleNote: "House walk-in & walk-out bed", sends: buildSends(busList, { M2: { db: -18, pre: true, assigned: true }, GRP2: { db: 0, pre: false, assigned: true }, MTX1: { db: -12, pre: false, assigned: true }, MTX2: { db: -12, pre: false, assigned: true } }) });
-			rawSpecs.push({ name: "Laptop", cat: "fx", sourceId: "keys_epiano", micId: "pzm_boundary", gain: 12, phantom: false, pad: true, hpf: true, hpfHz: 40, roleNote: "Keynote presentation / video DI", sends: buildSends(busList, { M1: { db: -14, pre: true, assigned: true }, M2: { db: -14, pre: true, assigned: true }, GRP2: { db: 0, pre: false, assigned: true }, MTX1: { db: -6, pre: false, assigned: true }, MTX2: { db: -6, pre: false, assigned: true } }) });
+			rawSpecs.push({ name: "WalkIn", cat: "fx", sourceId: "warm_pad_amaj7", micId: "playback_stereo", inputType: "line", closedLoop: true, gain: 14, phantom: false, hpf: true, hpfHz: 40, fader: -12, mute: false, roleNote: "House walk-in & walk-out bed (closed-loop line)", sends: buildSends(busList, { M2: { db: -18, pre: true, assigned: true }, GRP2: { db: 0, pre: false, assigned: true }, MTX1: { db: -12, pre: false, assigned: true }, MTX2: { db: -12, pre: false, assigned: true } }) });
+			rawSpecs.push({ name: "Laptop", cat: "fx", sourceId: "keys_epiano", micId: "direct_line", inputType: "line", closedLoop: true, gain: 12, phantom: false, pad: true, hpf: true, hpfHz: 40, roleNote: "Keynote presentation / video DI (closed-loop line)", sends: buildSends(busList, { M1: { db: -14, pre: true, assigned: true }, M2: { db: -14, pre: true, assigned: true }, GRP2: { db: 0, pre: false, assigned: true }, MTX1: { db: -6, pre: false, assigned: true }, MTX2: { db: -6, pre: false, assigned: true } }) });
 
 			var extrasCorp = [
 				{ name: "Panel 1", cat: "vox", sourceId: "vox_lead_tenor", micId: rng.pick(lavPool), gain: 28, phantom: true, hpf: true, hpfHz: 110, pan: -0.35, roleNote: "Panelist 1 lavalier" },
@@ -1192,12 +1196,12 @@ var SF = globalThis.SF = globalThis.SF || {};
 				{ name: "Panel 3", cat: "vox", sourceId: "vox_baritone_spoken", micId: rng.pick(lavPool), gain: 26, phantom: true, hpf: true, hpfHz: 105, pan: 0.12, roleNote: "Panelist 3 lavalier" },
 				{ name: "Panel 4", cat: "vox", sourceId: "vox_lead_tenor", micId: rng.pick(lavPool), gain: 28, phantom: true, hpf: true, hpfHz: 115, pan: 0.35, roleNote: "Panelist 4 lavalier" },
 				{ name: "Aud Mic", cat: "vox", sourceId: "vox_choir_ensemble", micId: "c414_omni", gain: 30, phantom: true, hpf: true, hpfHz: 120, lrAssign: false, isRoomAmb: true, roleNote: "Stream room ambience mic (OFF in PA)" },
-				{ name: "Sting", cat: "fx", sourceId: "brass_stab", micId: "pzm_boundary", gain: 16, phantom: false, pad: true, hpf: true, hpfHz: 60, roleNote: "Awards sting playback" },
+				{ name: "Sting", cat: "fx", sourceId: "brass_stab", micId: "playback_stereo", inputType: "line", closedLoop: true, gain: 16, phantom: false, pad: true, hpf: true, hpfHz: 60, roleNote: "Awards sting playback (closed-loop line)" },
 				{ name: "QA Run 2", cat: "vox", sourceId: "vox_lead_soprano", micId: "sm58", gain: 26, phantom: false, hpf: true, hpfHz: 100, roleNote: "Second Q&A aisle handheld" },
 				{ name: "Podium B", cat: "vox", sourceId: "vox_baritone_spoken", micId: rng.pick(arch.podiumMics), pushToTalk: true, gain: 26, phantom: true, hpf: true, hpfHz: 120, roleNote: "Backup lectern PTT gooseneck" },
 				{ name: "Panel 5", cat: "vox", sourceId: "vox_lead_soprano", micId: rng.pick(lavPool), gain: 27, phantom: true, hpf: true, hpfHz: 115, pan: -0.25, roleNote: "Panelist 5 lavalier" },
 				{ name: "Panel 6", cat: "vox", sourceId: "vox_baritone_spoken", micId: rng.pick(lavPool), gain: 27, phantom: true, hpf: true, hpfHz: 115, pan: 0.25, roleNote: "Panelist 6 lavalier" },
-				{ name: "Video B", cat: "fx", sourceId: "piano_grand_chords", micId: "pzm_boundary", gain: 12, phantom: false, pad: true, hpf: true, hpfHz: 40, roleNote: "Backup video playback DI" },
+				{ name: "Video B", cat: "fx", sourceId: "piano_grand_chords", micId: "direct_line", inputType: "line", closedLoop: true, gain: 12, phantom: false, pad: true, hpf: true, hpfHz: 40, roleNote: "Backup video playback DI (closed-loop line)" },
 				{ name: "Host Spare", cat: "vox", sourceId: "vox_lead_tenor", micId: rng.pick(lavPool), gain: 25, phantom: true, hpf: true, hpfHz: 110, roleNote: "Spare presenter lavalier" },
 				{ name: "Q&A 3", cat: "vox", sourceId: "vox_baritone_spoken", micId: "sm58", gain: 26, phantom: false, hpf: true, hpfHz: 100, roleNote: "Balcony Q&A handheld" },
 				{ name: "Room R", cat: "vox", sourceId: "vox_choir_ensemble", micId: "c414_omni", gain: 30, phantom: true, hpf: true, hpfHz: 120, lrAssign: false, isRoomAmb: true, roleNote: "Broadcast room right (OFF in PA)" }
@@ -1220,11 +1224,11 @@ var SF = globalThis.SF = globalThis.SF || {};
 			rawSpecs.push({ name: "Bass", cat: "bass", sourceId: rng.pick(["bass_fingered", "bass_pick_rock"]), micId: "sm7b", gain: 26, phantom: false, hpf: true, hpfHz: 40, roleNote: "Bass amp / DI", sends: buildSends(busList, { M2: { db: -10, pre: true, assigned: true }, M3: { db: -14, pre: true, assigned: true }, MTX1: { db: -8, pre: false, assigned: true } }) });
 			rawSpecs.push({ name: "Elec Gtr", cat: "inst", sourceId: "electric_guitar_crunch", micId: "r121", gain: 22, phantom: false, hpf: true, hpfHz: 80, pan: -0.3, roleNote: "Electric guitar cab ribbon", sends: buildSends(busList, { M1: { db: -14, pre: true, assigned: true }, M3: { db: -10, pre: true, assigned: true } }) });
 			rawSpecs.push({ name: "Lead Vox", cat: "vox", sourceId: rng.pick(["vox_lead_tenor", "vox_lead_soprano"]), micId: rng.pick(voxPoolBand), gain: 28, phantom: false, hpf: true, hpfHz: 110, roleNote: "Lead vocalist handheld", sends: buildSends(busList, { M1: { db: -10, pre: true, assigned: true }, M2: { db: -14, pre: true, assigned: true }, M3: { db: -14, pre: true, assigned: true }, FX1: { db: -14, pre: false, assigned: true }, FX2: { db: -18, pre: false, assigned: true }, GRP2: { db: 0, pre: false, assigned: true }, MTX1: { db: -6, pre: false, assigned: true } }) });
-			rawSpecs.push({ name: "WalkIn", cat: "fx", sourceId: "warm_pad_amaj7", micId: "pzm_boundary", gain: 14, phantom: false, hpf: true, hpfHz: 40, fader: -12, mute: false, roleNote: "House break/walk-in music", sends: buildSends(busList, { MTX1: { db: -10, pre: false, assigned: true } }) });
+			rawSpecs.push({ name: "WalkIn", cat: "fx", sourceId: "warm_pad_amaj7", micId: "playback_stereo", inputType: "line", closedLoop: true, gain: 14, phantom: false, hpf: true, hpfHz: 40, fader: -12, mute: false, roleNote: "House break/walk-in music (closed-loop line)", sends: buildSends(busList, { MTX1: { db: -10, pre: false, assigned: true } }) });
 
 			var extrasBand = [
 				{ name: "BGV 1", cat: "vox", sourceId: rng.pick(voxSourcePool), micId: rng.pick(voxPoolBand), gain: 27, phantom: false, hpf: true, hpfHz: 115, pan: -0.25, roleNote: "Harmony vocal 1" },
-				{ name: "Keys", cat: "inst", sourceId: rng.pick(["keys_epiano", "piano_grand_chords"]), micId: "pzm_boundary", gain: 16, phantom: false, hpf: true, hpfHz: 60, pan: 0.25, roleNote: "Stage keys DI" },
+				{ name: "Keys", cat: "inst", sourceId: rng.pick(["keys_epiano", "piano_grand_chords"]), micId: "di_box", inputType: "di", closedLoop: true, gain: 16, phantom: false, hpf: true, hpfHz: 60, pan: 0.25, roleNote: "Stage keys DI (closed-loop)" },
 				{ name: "HiHat", cat: "drums", sourceId: "hihat_8ths", micId: "km184", gain: 26, phantom: true, hpf: true, hpfHz: 180, pan: -0.35, roleNote: "Hi-hat small diaphragm condenser" },
 				{ name: "Rack Tom", cat: "drums", sourceId: "tom_rack", micId: "e604", gain: 22, phantom: false, hpf: true, hpfHz: 70, pan: -0.18, roleNote: "Rack tom clip-on" },
 				{ name: "Floor Tom", cat: "drums", sourceId: "tom_floor", micId: "e604", gain: 22, phantom: false, hpf: true, hpfHz: 55, pan: 0.22, roleNote: "Floor tom clip-on" },
@@ -1233,10 +1237,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 				{ name: "Ride / OH", cat: "drums", sourceId: "ride_cymbal", micId: "km184", gain: 28, phantom: true, hpf: true, hpfHz: 160, pan: 0.4, roleNote: "Overhead / ride condenser" },
 				{ name: "BGV 3", cat: "vox", sourceId: rng.pick(voxSourcePool), micId: rng.pick(voxPoolBand), gain: 27, phantom: false, hpf: true, hpfHz: 115, pan: -0.15, roleNote: "Harmony vocal 3" },
 				{ name: "Rhy Gtr", cat: "inst", sourceId: "electric_guitar_crunch", micId: "sm57", gain: 24, phantom: false, hpf: true, hpfHz: 85, pan: 0.35, roleNote: "Rhythm guitar cab" },
-				{ name: "Synth Pad", cat: "inst", sourceId: "warm_pad_amaj7", micId: "pzm_boundary", gain: 16, phantom: false, hpf: true, hpfHz: 60, roleNote: "Synth pad DI" },
+				{ name: "Synth Pad", cat: "inst", sourceId: "warm_pad_amaj7", micId: "di_box", inputType: "di", closedLoop: true, gain: 16, phantom: false, hpf: true, hpfHz: 60, roleNote: "Synth pad DI (closed-loop)" },
 				{ name: "Drum Bus", cat: "drums", sourceId: "drum_bus_groove", micId: "c414_cardioid", gain: 26, phantom: true, hpf: true, hpfHz: 60, roleNote: "Kit center condenser" },
 				{ name: "Brass", cat: "inst", sourceId: "brass_stab", micId: "md421", gain: 24, phantom: false, hpf: true, hpfHz: 100, roleNote: "Guest horn mic" },
-				{ name: "Sub Synth", cat: "bass", sourceId: "bass_sub_synth", micId: "pzm_boundary", gain: 14, phantom: false, hpf: true, hpfHz: 30, roleNote: "Synth bass sub DI" }
+				{ name: "Sub Synth", cat: "bass", sourceId: "bass_sub_synth", micId: "di_box", inputType: "di", closedLoop: true, gain: 14, phantom: false, hpf: true, hpfHz: 30, roleNote: "Synth bass sub DI (closed-loop)" }
 			];
 			for (var eb = 0; eb < extrasBand.length && rawSpecs.length < targetCount; eb++) {
 				var bItem = extrasBand[eb];
@@ -1256,11 +1260,11 @@ var SF = globalThis.SF = globalThis.SF || {};
 			rawSpecs.push({ name: "Bass", cat: "bass", sourceId: rng.pick(["bass_fingered", "bass_pick_rock"]), micId: "md421", gain: 24, phantom: false, hpf: true, hpfHz: 38, roleNote: "Festival bass rig", sends: buildSends(busList, { M2: { db: -10, pre: true, assigned: true }, GRP1: { db: 0, pre: false, assigned: true }, MTX1: { db: -6, pre: false, assigned: true }, MTX2: { db: -6, pre: false, assigned: true } }) });
 			rawSpecs.push({ name: "Lead Gtr", cat: "inst", sourceId: "electric_guitar_crunch", micId: "r121", gain: 22, phantom: false, hpf: true, hpfHz: 85, pan: -0.35, roleNote: "Mainstage lead guitar", sends: buildSends(busList, { M1: { db: -12, pre: true, assigned: true }, M3: { db: -10, pre: true, assigned: true }, GRP1: { db: 0, pre: false, assigned: true }, MTX2: { db: -6, pre: false, assigned: true } }) });
 			rawSpecs.push({ name: "Lead Vox", cat: "vox", sourceId: rng.pick(["vox_lead_tenor", "vox_lead_soprano"]), micId: rng.pick(voxPoolFest), gain: 28, phantom: false, hpf: true, hpfHz: 115, roleNote: "Headliner lead vocal", sends: buildSends(busList, { M1: { db: -10, pre: true, assigned: true }, M2: { db: -14, pre: true, assigned: true }, M3: { db: -12, pre: true, assigned: true }, FX1: { db: -12, pre: false, assigned: true }, FX2: { db: -16, pre: false, assigned: true }, GRP2: { db: 0, pre: false, assigned: true }, MTX1: { db: -4, pre: false, assigned: true }, MTX2: { db: -4, pre: false, assigned: true } }) });
-			rawSpecs.push({ name: "WalkIn", cat: "fx", sourceId: "warm_pad_amaj7", micId: "pzm_boundary", gain: 14, phantom: false, hpf: true, hpfHz: 40, fader: -12, mute: false, roleNote: "Changeover house music", sends: buildSends(busList, { MTX1: { db: -10, pre: false, assigned: true }, MTX2: { db: -10, pre: false, assigned: true } }) });
+			rawSpecs.push({ name: "WalkIn", cat: "fx", sourceId: "warm_pad_amaj7", micId: "playback_stereo", inputType: "line", closedLoop: true, gain: 14, phantom: false, hpf: true, hpfHz: 40, fader: -12, mute: false, roleNote: "Changeover house music (closed-loop line)", sends: buildSends(busList, { MTX1: { db: -10, pre: false, assigned: true }, MTX2: { db: -10, pre: false, assigned: true } }) });
 
 			var extrasFest = [
 				{ name: "Brass 1", cat: "inst", sourceId: "brass_stab", micId: "md421", gain: 24, phantom: false, hpf: true, hpfHz: 110, pan: 0.25, roleNote: "Horn section lead" },
-				{ name: "Keys", cat: "inst", sourceId: rng.pick(["keys_epiano", "piano_grand_chords"]), micId: "pzm_boundary", gain: 14, phantom: false, hpf: true, hpfHz: 60, pan: -0.25, roleNote: "Stage keys" },
+				{ name: "Keys", cat: "inst", sourceId: rng.pick(["keys_epiano", "piano_grand_chords"]), micId: "di_box", inputType: "di", closedLoop: true, gain: 14, phantom: false, hpf: true, hpfHz: 60, pan: -0.25, roleNote: "Stage keys DI (closed-loop)" },
 				{ name: "BGV 1", cat: "vox", sourceId: rng.pick(voxSourcePool), micId: rng.pick(voxPoolFest), gain: 27, phantom: false, hpf: true, hpfHz: 115, pan: -0.25, roleNote: "Stage left BGV" },
 				{ name: "HiHat", cat: "drums", sourceId: "hihat_8ths", micId: "km184", gain: 26, phantom: true, hpf: true, hpfHz: 180, pan: -0.35, roleNote: "Hi-hat condenser" },
 				{ name: "Rack Tom", cat: "drums", sourceId: "tom_rack", micId: "e604", gain: 22, phantom: false, hpf: true, hpfHz: 75, pan: -0.15, roleNote: "Rack tom" },
@@ -1272,7 +1276,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 				{ name: "Strings", cat: "inst", sourceId: "string_section", micId: "c414_cardioid", gain: 26, phantom: true, hpf: true, hpfHz: 100, roleNote: "Orchestral stem/pad" },
 				{ name: "BGV 3", cat: "vox", sourceId: rng.pick(voxSourcePool), micId: rng.pick(voxPoolFest), gain: 27, phantom: false, hpf: true, hpfHz: 115, roleNote: "Center BGV" },
 				{ name: "Brass 2", cat: "inst", sourceId: "brass_stab", micId: "sm57", gain: 24, phantom: false, hpf: true, hpfHz: 110, pan: 0.4, roleNote: "Horn section 2" },
-				{ name: "Stinger", cat: "fx", sourceId: "brass_stab", micId: "pzm_boundary", gain: 16, phantom: false, pad: true, hpf: true, hpfHz: 60, roleNote: "DJ changeover sting" }
+				{ name: "Stinger", cat: "fx", sourceId: "brass_stab", micId: "playback_stereo", inputType: "line", closedLoop: true, gain: 16, phantom: false, pad: true, hpf: true, hpfHz: 60, roleNote: "DJ changeover sting (closed-loop line)" }
 			];
 			for (var ef = 0; ef < extrasFest.length && rawSpecs.length < targetCount; ef++) {
 				var fItem = extrasFest[ef];
@@ -1292,23 +1296,23 @@ var SF = globalThis.SF = globalThis.SF || {};
 			rawSpecs.push({ name: "Lead Vox", cat: "vox", sourceId: "vox_lead_soprano", micId: rng.pick(["shure_mx153", "beta58a", "sm58"]), gain: 28, phantom: true, hpf: true, hpfHz: 115, roleNote: "Worship leader vocal", sends: buildSends(busList, { M1: { db: -12, pre: true, assigned: true }, M2: { db: -14, pre: true, assigned: true }, FX1: { db: -16, pre: false, assigned: true }, GRP1: { db: 0, pre: false, assigned: true }, MTX1: { db: -6, pre: false, assigned: true }, MTX2: { db: -4, pre: false, assigned: true } }) });
 			rawSpecs.push({ name: "Choir", cat: "vox", sourceId: "vox_choir_ensemble", micId: "c414_cardioid", gain: 30, phantom: true, hpf: true, hpfHz: 120, roleNote: "Sanctuary choir overhead", sends: buildSends(busList, { FX1: { db: -18, pre: false, assigned: true }, GRP1: { db: 0, pre: false, assigned: true }, MTX1: { db: -8, pre: false, assigned: true }, MTX2: { db: -6, pre: false, assigned: true } }) });
 			rawSpecs.push({ name: "Room Amb", cat: "vox", sourceId: "vox_choir_ensemble", micId: "c414_omni", gain: 32, phantom: true, hpf: true, hpfHz: 130, lrAssign: false, isRoomAmb: true, roleNote: "Broadcast-only sanctuary room mic (OFF in PA)", sends: buildSends(busList, { MTX2: { db: -6, pre: false, assigned: true } }) });
-			rawSpecs.push({ name: "WalkIn", cat: "fx", sourceId: "warm_pad_amaj7", micId: "pzm_boundary", gain: 14, phantom: false, hpf: true, hpfHz: 40, fader: -12, mute: false, roleNote: "Prelude / walk-in pad bed", sends: buildSends(busList, { MTX1: { db: -12, pre: false, assigned: true }, MTX2: { db: -10, pre: false, assigned: true } }) });
+			rawSpecs.push({ name: "WalkIn", cat: "fx", sourceId: "warm_pad_amaj7", micId: "playback_stereo", inputType: "line", closedLoop: true, gain: 14, phantom: false, hpf: true, hpfHz: 40, fader: -12, mute: false, roleNote: "Prelude / walk-in pad bed (closed-loop line)", sends: buildSends(busList, { MTX1: { db: -12, pre: false, assigned: true }, MTX2: { db: -10, pre: false, assigned: true } }) });
 
 			var extrasWor = [
 				{ name: "Ac Gtr", cat: "inst", sourceId: "acoustic_guitar_strum", micId: "km184", gain: 24, phantom: true, hpf: true, hpfHz: 100, pan: -0.25, roleNote: "Acoustic guitar" },
 				{ name: "Piano", cat: "inst", sourceId: "piano_grand_chords", micId: "c414_cardioid", gain: 22, phantom: true, hpf: true, hpfHz: 60, pan: 0.25, roleNote: "Sanctuary piano" },
-				{ name: "Bass", cat: "bass", sourceId: "bass_fingered", micId: "sm7b", gain: 24, phantom: false, hpf: true, hpfHz: 40, roleNote: "Worship bass DI" },
+				{ name: "Bass", cat: "bass", sourceId: "bass_fingered", micId: "di_box", inputType: "di", closedLoop: true, gain: 24, phantom: false, hpf: true, hpfHz: 40, roleNote: "Worship bass DI (closed-loop)" },
 				{ name: "Kick", cat: "drums", sourceId: "kick_punch", micId: "beta52a", gain: 20, phantom: false, hpf: true, hpfHz: 35, roleNote: "Cajon / kick mic" },
 				{ name: "Snare", cat: "drums", sourceId: "snare_studio", micId: "sm57", gain: 22, phantom: false, hpf: true, hpfHz: 95, roleNote: "Snare mic" },
 				{ name: "BGV 1", cat: "vox", sourceId: "vox_lead_tenor", micId: rng.pick(wLavPool), gain: 26, phantom: true, hpf: true, hpfHz: 115, pan: -0.2, roleNote: "Harmony vocalist 1" },
 				{ name: "BGV 2", cat: "vox", sourceId: "vox_lead_soprano", micId: rng.pick(wLavPool), gain: 26, phantom: true, hpf: true, hpfHz: 120, pan: 0.2, roleNote: "Harmony vocalist 2" },
-				{ name: "Pad Keys", cat: "inst", sourceId: "warm_pad_amaj7", micId: "pzm_boundary", gain: 14, phantom: false, hpf: true, hpfHz: 60, roleNote: "Atmospheric pad keys" },
+				{ name: "Pad Keys", cat: "inst", sourceId: "warm_pad_amaj7", micId: "di_box", inputType: "di", closedLoop: true, gain: 14, phantom: false, hpf: true, hpfHz: 60, roleNote: "Atmospheric pad keys DI (closed-loop)" },
 				{ name: "Strings", cat: "inst", sourceId: "string_section", micId: "km184", gain: 26, phantom: true, hpf: true, hpfHz: 100, roleNote: "Violin / strings" },
 				{ name: "Host Lav", cat: "vox", sourceId: "vox_baritone_spoken", micId: rng.pick(wLavPool), gain: 25, phantom: true, hpf: true, hpfHz: 110, roleNote: "Announcements lavalier" },
 				{ name: "Choir R", cat: "vox", sourceId: "vox_choir_ensemble", micId: "c414_cardioid", gain: 30, phantom: true, hpf: true, hpfHz: 120, pan: 0.35, roleNote: "Choir right condenser" },
 				{ name: "Elec Gtr", cat: "inst", sourceId: "electric_guitar_crunch", micId: "r121", gain: 20, phantom: false, hpf: true, hpfHz: 85, pan: 0.3, roleNote: "Ambient electric guitar" },
 				{ name: "Drum Bus", cat: "drums", sourceId: "drum_bus_groove", micId: "c414_cardioid", gain: 24, phantom: true, hpf: true, hpfHz: 70, roleNote: "Kit ambient condenser" },
-				{ name: "Organ/EP", cat: "inst", sourceId: "keys_epiano", micId: "pzm_boundary", gain: 14, phantom: false, hpf: true, hpfHz: 50, roleNote: "Electric piano / organ DI" }
+				{ name: "Organ/EP", cat: "inst", sourceId: "keys_epiano", micId: "di_box", inputType: "di", closedLoop: true, gain: 14, phantom: false, hpf: true, hpfHz: 50, roleNote: "Electric piano / organ DI (closed-loop)" }
 			];
 			for (var ew = 0; ew < extrasWor.length && rawSpecs.length < targetCount; ew++) {
 				var wItem = extrasWor[ew];
@@ -1327,7 +1331,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			rawSpecs.push({ name: "Grand Pno", cat: "inst", sourceId: "piano_grand_chords", micId: "c414_cardioid", gain: 24, phantom: true, hpf: true, hpfHz: 55, pan: 0.2, roleNote: "Concert grand piano", sends: buildSends(busList, { M2: { db: -14, pre: true, assigned: true }, FX1: { db: -16, pre: false, assigned: true }, GRP1: { db: 0, pre: false, assigned: true }, MTX2: { db: -4, pre: false, assigned: true } }) });
 			rawSpecs.push({ name: "Upright Bs", cat: "bass", sourceId: "upright_pizz", micId: "md421", gain: 26, phantom: false, hpf: true, hpfHz: 40, roleNote: "Double bass pizzicato", sends: buildSends(busList, { M2: { db: -12, pre: true, assigned: true }, MTX2: { db: -4, pre: false, assigned: true } }) });
 			rawSpecs.push({ name: "Strings", cat: "inst", sourceId: "string_section", micId: "km184", gain: 28, phantom: true, hpf: true, hpfHz: 110, pan: 0.35, roleNote: "Chamber string section", sends: buildSends(busList, { FX1: { db: -14, pre: false, assigned: true }, GRP1: { db: 0, pre: false, assigned: true }, MTX2: { db: -4, pre: false, assigned: true } }) });
-			rawSpecs.push({ name: "WalkIn", cat: "fx", sourceId: "warm_pad_amaj7", micId: "pzm_boundary", gain: 14, phantom: false, hpf: true, hpfHz: 40, fader: -12, mute: false, roleNote: "Theater house walk-in bed", sends: buildSends(busList, { MTX1: { db: -12, pre: false, assigned: true }, MTX2: { db: -12, pre: false, assigned: true } }) });
+			rawSpecs.push({ name: "WalkIn", cat: "fx", sourceId: "warm_pad_amaj7", micId: "playback_stereo", inputType: "line", closedLoop: true, gain: 14, phantom: false, hpf: true, hpfHz: 40, fader: -12, mute: false, roleNote: "Theater house walk-in bed (closed-loop line)", sends: buildSends(busList, { MTX1: { db: -12, pre: false, assigned: true }, MTX2: { db: -12, pre: false, assigned: true } }) });
 
 			var extrasAc = [
 				{ name: "Host Vox", cat: "vox", sourceId: "vox_baritone_spoken", micId: rng.pick(aVoxPool), gain: 26, phantom: true, hpf: true, hpfHz: 115, roleNote: "Narrator / host mic" },
@@ -1337,13 +1341,13 @@ var SF = globalThis.SF = globalThis.SF || {};
 				{ name: "Cello", cat: "inst", sourceId: "string_section", micId: "r121", gain: 26, phantom: false, hpf: true, hpfHz: 60, pan: 0.15, roleNote: "Solo cello ribbon mic" },
 				{ name: "Ac Gtr 2", cat: "inst", sourceId: "acoustic_guitar_strum", micId: "c414_cardioid", gain: 26, phantom: true, hpf: true, hpfHz: 95, pan: -0.35, roleNote: "Second acoustic guitar" },
 				{ name: "Choir", cat: "vox", sourceId: "vox_choir_ensemble", micId: "u87_cardioid", gain: 28, phantom: true, hpf: true, hpfHz: 110, roleNote: "Chamber ensemble vocal" },
-				{ name: "EP Keys", cat: "inst", sourceId: "keys_epiano", micId: "pzm_boundary", gain: 14, phantom: false, hpf: true, hpfHz: 50, roleNote: "Stage electric piano" },
+				{ name: "EP Keys", cat: "inst", sourceId: "keys_epiano", micId: "di_box", inputType: "di", closedLoop: true, gain: 14, phantom: false, hpf: true, hpfHz: 50, roleNote: "Stage electric piano DI (closed-loop)" },
 				{ name: "Brush Snr", cat: "drums", sourceId: "snare_piccolo", micId: "sm57", gain: 24, phantom: false, hpf: true, hpfHz: 100, roleNote: "Brush snare" },
 				{ name: "Perc Ride", cat: "drums", sourceId: "ride_cymbal", micId: "km184", gain: 26, phantom: true, hpf: true, hpfHz: 160, roleNote: "Hand percussion / ride" },
 				{ name: "Horn Solo", cat: "inst", sourceId: "brass_stab", micId: "md421", gain: 24, phantom: false, hpf: true, hpfHz: 110, roleNote: "Guest brass soloist" },
 				{ name: "Guest Vox", cat: "vox", sourceId: "vox_lead_tenor", micId: "sm58", gain: 26, phantom: false, hpf: true, hpfHz: 110, roleNote: "Guest handheld vocal" },
 				{ name: "Room R", cat: "vox", sourceId: "vox_choir_ensemble", micId: "c414_omni", gain: 30, phantom: true, hpf: true, hpfHz: 120, lrAssign: false, isRoomAmb: true, roleNote: "Archival hall right (OFF in PA)" },
-				{ name: "Pad Bed", cat: "fx", sourceId: "warm_pad_amaj7", micId: "pzm_boundary", gain: 12, phantom: false, hpf: true, hpfHz: 40, roleNote: "Intermission pad" }
+				{ name: "Pad Bed", cat: "fx", sourceId: "warm_pad_amaj7", micId: "playback_stereo", inputType: "line", closedLoop: true, gain: 12, phantom: false, hpf: true, hpfHz: 40, roleNote: "Intermission pad (closed-loop line)" }
 			];
 			for (var ea = 0; ea < extrasAc.length && rawSpecs.length < targetCount; ea++) {
 				var aItem = extrasAc[ea];
@@ -1383,7 +1387,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			drums: "sm57",
 			bass: "sm7b",
 			inst: "km184",
-			fx: "pzm_boundary"
+			fx: "playback_stereo"
 		};
 		var presentBuses = (rig && rig.speakers && Array.isArray(rig.speakers.presentBuses)) ? rig.speakers.presentBuses : [];
 		var busSet = { LR: true, M1: true, MTX1: true };
@@ -1419,7 +1423,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			seenCh[it.ch] = true;
 			var cat = (it.cat === "vox" || it.cat === "drums" || it.cat === "bass" || it.cat === "inst" || it.cat === "fx") ? it.cat : "inst";
 			var srcId = getValidSourceId(it.sourceId, fallbackSrcByRole[cat]);
-			var micId = getValidMicId(it.micId, fallbackMicByRole[cat]);
+			var micId = getValidMicId(it.micId, cat === "fx" ? "pzm_boundary" : fallbackMicByRole[cat]);
 			var xFrac = items.length <= 1 ? 0 : ((inputs.length / (items.length - 1)) * 2 - 1);
 			var stagePos = (it.stagePos && isFiniteNum(it.stagePos.x)) ? deepClone(it.stagePos) : {
 				x: round1(xFrac * stageGeo.halfSpanX),
@@ -1430,7 +1434,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			if (seenBus.M1 && cat !== "fx") sends.M1 = { db: -16, pre: true, assigned: true };
 			if (seenBus.FX1 && cat === "vox") sends.FX1 = { db: -18, pre: false, assigned: true };
 			if (seenBus.MTX1) sends.MTX1 = { db: -6, pre: false, assigned: true };
-			inputs.push({
+			var rigInp = {
 				ch: it.ch,
 				name: String(it.name || ("Ch " + (it.ch + 1))),
 				cat: cat,
@@ -1449,7 +1453,13 @@ var SF = globalThis.SF = globalThis.SF || {};
 				stagePos: stagePos,
 				roleNote: String(it.sourceName || it.name || ("Rig Ch " + (it.ch + 1))),
 				sends: sends
-			});
+			};
+			var isClosedIt = Boolean(it.closedLoop === true || it.inputType === "line" || it.inputType === "di" || micId === "direct_line" || micId === "di_box" || micId === "playback_stereo");
+			if (it.inputType) rigInp.inputType = it.inputType;
+			else if (isClosedIt) rigInp.inputType = micId === "di_box" ? "di" : "line";
+			if (typeof it.closedLoop === "boolean") rigInp.closedLoop = it.closedLoop;
+			else if (isClosedIt) rigInp.closedLoop = true;
+			inputs.push(rigInp);
 		}
 		if (inputs.length === 0) return null;
 		return { inputs: inputs, outputs: outputs };

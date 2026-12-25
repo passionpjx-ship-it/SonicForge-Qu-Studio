@@ -81,6 +81,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 		".sf-v3d-fp-gbf-badge{display:inline-flex;align-items:center;gap:3px;padding:1px 5px;border-radius:4px;font-size:8.5px;font-weight:700;border:1px solid #10B981;background:#0B261E;color:#A7F3D0;white-space:nowrap}",
 		".sf-v3d-fp-gbf-badge.is-warn{border-color:#F59E0B;background:#2C1F08;color:#FDE68A}",
 		".sf-v3d-fp-gbf-badge.is-ring{border-color:#F87171;background:#450A0A;color:#FEE2E2;animation:sfV3dRingPulse .9s ease-in-out infinite}",
+		".sf-v3d-fp-gbf-badge.is-closed-loop{border-color:#38BDF8;background:#082F49;color:#BAE6FD}",
 		".sf-v3d-fp-range{height:10px;accent-color:#38BDF8;cursor:pointer;min-width:0}",
 		".sf-v3d-fp-geq{display:flex;align-items:stretch;gap:1px;height:44px;padding:3px 2px;background:#04070D;border:1px solid #1C273B;border-radius:4px}",
 		".sf-v3d-fp-geq-col{flex:1 1 0;min-width:0;position:relative;display:flex;flex-direction:column;justify-content:center;cursor:pointer;border:none;background:transparent;padding:0}",
@@ -90,6 +91,28 @@ var SF = globalThis.SF = globalThis.SF || {};
 		"@keyframes sfV3dFbLine{0%,100%{opacity:1}50%{opacity:.28}}",
 		"@keyframes sfV3dRingPulse{0%,100%{box-shadow:0 0 0 0 rgba(248,113,113,0.7)}50%{box-shadow:0 0 0 2px rgba(248,113,113,0.18),0 0 8px rgba(239,68,68,0.65)}}",
 		"@keyframes sfV3dScreenPulse{0%{border-color:#22D3EE;box-shadow:0 0 0 2px rgba(34,211,238,0.6),inset 0 1px 12px rgba(0,0,0,0.7)}100%{border-color:#243249;box-shadow:inset 0 1px 12px rgba(0,0,0,0.7)}}",
+		"@keyframes sfV3dCountdownPop{0%{transform:scale(0.88);opacity:.72}100%{transform:scale(1);opacity:1}}",
+		".sf-v3d-tr-hud{position:absolute;top:10px;right:10px;z-index:25;display:flex;flex-direction:column;align-items:flex-end;gap:6px;max-width:calc(100% - 20px);pointer-events:none}",
+		".sf-v3d-fp-obj-popup{width:300px;max-width:100%;max-height:100%;min-height:0;overflow:hidden;background:rgba(10,14,22,0.88);backdrop-filter:blur(10px);border:1px solid rgba(56,189,248,0.38);border-radius:8px;padding:7px 9px;color:#E8EDF5;box-shadow:0 10px 26px rgba(0,0,0,0.55);pointer-events:auto;display:flex;flex-direction:column;gap:6px;font-family:ui-sans-serif,system-ui,-apple-system,sans-serif}",
+		".sf-v3d-fp-obj-popup.phase-soundcheck{border-color:rgba(245,158,11,0.58)}",
+		".sf-v3d-fp-obj-popup.phase-doors{border-color:rgba(251,191,36,0.52)}",
+		".sf-v3d-fp-obj-popup.phase-show{border-color:rgba(16,185,129,0.52)}",
+		".sf-v3d-fp-obj-popup.phase-outro{border-color:rgba(167,139,250,0.52)}",
+		".sf-v3d-fp-obj-body{display:flex;flex-direction:column;gap:5px;flex:1 1 auto;min-height:0;overflow-y:auto;padding-right:1px}",
+		".sf-v3d-fp-obj-body>*{flex-shrink:0}",
+		".sf-v3d-fp-obj-narrator{background:rgba(15,34,56,0.86);border:1px solid rgba(56,189,248,0.42);border-left:3px solid #38BDF8;border-radius:5px;padding:5px 7px;font-size:10.5px;line-height:1.32;color:#E0F2FE}",
+		".sf-v3d-fp-obj-prep{background:rgba(46,33,9,0.74);border:1px solid rgba(245,158,11,0.48);border-radius:5px;padding:4px 6px;display:flex;flex-direction:column;gap:3px;font-size:9.5px;line-height:1.25;color:#FEF3C7}",
+		".sf-v3d-fp-obj-prep-chip{display:flex;align-items:center;gap:4px;padding:2px 5px;border-radius:4px;background:rgba(12,16,24,0.72);border:1px solid rgba(245,158,11,0.3);color:#FDE68A;font-size:9px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}",
+		".sf-v3d-fp-obj-row{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:3px 6px;border-radius:4px;background:rgba(13,18,28,0.86);border:1px solid #1E293B;font-size:9.5px;line-height:1.25;color:#CBD5E1}",
+		".sf-v3d-fp-obj-row.is-done{background:rgba(13,38,29,0.84);border-color:rgba(16,185,129,0.48);color:#A7F3D0}",
+		".sf-v3d-fp-xp-pill{display:inline-flex;align-items:center;padding:1.5px 6px;border-radius:999px;font-size:9px;font-weight:700;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;border:1px solid rgba(139,92,246,0.52);background:rgba(139,92,246,0.18);color:#DDD6FE;white-space:nowrap}",
+		".sf-v3d-countdown-backdrop{position:absolute;inset:0;z-index:35;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(5,8,14,0.62);backdrop-filter:blur(4px);pointer-events:auto}",
+		".sf-v3d-countdown-card{width:min(420px,calc(100% - 24px));background:rgba(10,14,22,0.95);border:2px solid #F59E0B;border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;box-shadow:0 0 0 4px rgba(245,158,11,0.18),0 18px 44px rgba(0,0,0,0.75);color:#E8EDF5}",
+		".sf-v3d-countdown-card.is-go{border-color:#10B981;box-shadow:0 0 0 4px rgba(16,185,129,0.24),0 18px 44px rgba(0,0,0,0.75)}",
+		".sf-v3d-countdown-ring{width:84px;height:84px;border-radius:999px;display:flex;align-items:center;justify-content:center;border:3px solid #F59E0B;background:radial-gradient(circle,rgba(245,158,11,0.26),rgba(10,14,22,0.96));box-shadow:0 0 24px rgba(245,158,11,0.45);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:40px;font-weight:900;color:#FEF3C7;line-height:1}",
+		".sf-v3d-countdown-ring.is-go{border-color:#10B981;background:radial-gradient(circle,rgba(16,185,129,0.34),rgba(10,14,22,0.96));box-shadow:0 0 28px rgba(16,185,129,0.62);font-size:30px;color:#A7F3D0}",
+		".sf-v3d-countdown-num-anim{animation:sfV3dCountdownPop .25s ease-out}",
+		".sf-v3d-countdown-prep{width:100%;background:rgba(15,34,56,0.86);border:1px solid rgba(56,189,248,0.45);border-radius:8px;padding:8px 10px;text-align:left;font-size:11px;line-height:1.35;color:#E0F2FE}",
 		".sf-v3d-fullscreen{position:fixed!important;inset:0!important;z-index:9999!important;width:100vw!important;height:100vh!important;max-width:none!important;margin:0!important;border-radius:0!important;overflow-y:auto!important;background:#0B0E14!important;padding:12px!important;display:flex!important;flex-direction:column!important}",
 		".sf-v3d-softkey-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:4px 6px;border-radius:5px;background:rgba(9,11,16,0.9);border:1px solid #222B3C}",
 		".sf-v3d-softkey-btn{display:inline-flex;align-items:center;gap:3px;padding:3px 7px;border-radius:4px;border:1px solid #2A3448;background:#141924;color:#CBD5E1;font-size:10px;font-weight:600;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;cursor:pointer;transition:border-color .15s,background .15s,color .15s}",
@@ -864,6 +887,8 @@ var Venue3D = ({
 	const [fpHwGlowKey, setFpHwGlowKey] = import_react.useState(null);
 	const [fpDragging, setFpDragging] = import_react.useState(null);
 	const [localSelectedCh, setLocalSelectedCh] = import_react.useState(0);
+	const [fpObjMinimized, setFpObjMinimized] = import_react.useState(false);
+	const [busCountdown, setBusCountdown] = import_react.useState(null);
 	const fpBankRef = import_react.useRef(fpBank);
 	const fpPulseTimerRef = import_react.useRef(null);
 	const fpGlowTimerRef = import_react.useRef(null);
@@ -960,6 +985,8 @@ var Venue3D = ({
 		let unsubAmb = () => {};
 		let unsubScenario = () => {};
 		let unsubSoftkey = () => {};
+		let unsubRpg = () => {};
+		let unsubCountdown = () => {};
 		const getRunnerSafe = () => (SF.show && typeof SF.show.getRunner === "function") ? SF.show.getRunner() : null;
 		const r = getRunnerSafe();
 		if (r && typeof r.getState === "function") {
@@ -975,6 +1002,9 @@ var Venue3D = ({
 		if (r && typeof r.subscribe === "function") {
 			unsubRunner = r.subscribe((next) => {
 				setShowState(next || null);
+				if (next && next.phaseCountdown) {
+					setBusCountdown(null);
+				}
 				if (next && next.templateId && next.templateId !== lastSyncedTplRef.current) {
 					lastSyncedTplRef.current = next.templateId;
 					setSelectedTemplateId(next.templateId);
@@ -1006,6 +1036,23 @@ var Venue3D = ({
 					try { setShowState(cur.getState() || null); } catch {}
 				}
 			});
+			unsubRpg = SF.bus.on("show:rpg", () => {
+				const cur = getRunnerSafe();
+				if (cur && typeof cur.getState === "function") {
+					try { setShowState(cur.getState() || null); } catch {}
+				}
+			});
+			unsubCountdown = SF.bus.on("show:countdown", (payload) => {
+				if (payload && typeof payload === "object") {
+					setBusCountdown(payload);
+				} else {
+					setBusCountdown(null);
+				}
+				const cur = getRunnerSafe();
+				if (cur && typeof cur.getState === "function") {
+					try { setShowState(cur.getState() || null); } catch {}
+				}
+			});
 		}
 		return () => {
 			try { unsubRunner(); } catch {}
@@ -1013,6 +1060,8 @@ var Venue3D = ({
 			try { unsubAmb(); } catch {}
 			try { unsubScenario(); } catch {}
 			try { unsubSoftkey(); } catch {}
+			try { unsubRpg(); } catch {}
+			try { unsubCountdown(); } catch {}
 		};
 	}, []);
 
@@ -2583,6 +2632,16 @@ var Venue3D = ({
 	const handleShowPause = () => {
 		if (runnerRefObj && typeof runnerRefObj.togglePause === "function") runnerRefObj.togglePause();
 	};
+	const handleShowAdvancePhase = () => {
+		if (runnerRefObj && typeof runnerRefObj.advancePhase === "function") runnerRefObj.advancePhase();
+		else if (runnerRefObj && typeof runnerRefObj.go === "function") runnerRefObj.go();
+	};
+	const handleSkipCountdown = () => {
+		if (runnerRefObj && typeof runnerRefObj.skipCountdown === "function") runnerRefObj.skipCountdown();
+	};
+	const handleCancelCountdown = () => {
+		if (runnerRefObj && typeof runnerRefObj.cancelCountdown === "function") runnerRefObj.cancelCountdown();
+	};
 	const handleReadNextMic = () => {
 		if (runnerRefObj && typeof runnerRefObj.readNextMic === "function") runnerRefObj.readNextMic();
 	};
@@ -2677,17 +2736,24 @@ var Venue3D = ({
 		: effFeedbackHz;
 	const fpWorstMicId = typeof effMetrics.worstMicStripId === "number" ? effMetrics.worstMicStripId : null;
 	const fpSelMicEntry = v3dFindMicEntry(activeScene.mics, fpSelectedCh);
+	const fpSelMicId = (fpSelMicEntry && fpSelMicEntry.micId) || (fpSelStrip && fpSelStrip.micId) || null;
 	const fpSelMicMeta = fpSelMicEntry ? v3dGetMicMeta(fpSelMicEntry.micId) : null;
-	const fpSelMicShort = v3dShortMicName(fpSelMicMeta) || (fpSelMicEntry && fpSelMicEntry.micId ? String(fpSelMicEntry.micId).toUpperCase() : "");
+	const fpSelMicShort = v3dShortMicName(fpSelMicMeta) || (fpSelMicId ? String(fpSelMicId).toUpperCase() : "");
 	const fpSelPerMic = Array.isArray(effMetrics.perMic)
 		? (effMetrics.perMic.find((m) => m && m.stripId === fpSelectedCh) || null)
 		: null;
+	const fpSelPerMicByIdx = (effMetrics && effMetrics.perMic && effMetrics.perMic[fpSelectedCh]) ? effMetrics.perMic[fpSelectedCh] : null;
+	const isFpSelClosedLoop = !isBusTarget && Boolean(
+		(SF.acoustics && typeof SF.acoustics.isClosedLoopInput === "function" && SF.acoustics.isClosedLoopInput(fpSelMicId, fpSelStrip))
+		|| (fpSelPerMic && fpSelPerMic.closedLoop === true)
+		|| (fpSelPerMicByIdx && fpSelPerMicByIdx.closedLoop === true && (fpSelPerMicByIdx.stripId == null || fpSelPerMicByIdx.stripId === fpSelectedCh))
+	);
 	const fpSelMicGbf = (!isBusTarget && fpSelPerMic && typeof fpSelPerMic.gbfDb === "number" && Number.isFinite(fpSelPerMic.gbfDb) && fpSelPerMic.gbfDb < 47)
 		? fpSelPerMic.gbfDb
 		: globalGbfDb;
 	const fpBadgeGbf = isBusTarget ? globalGbfDb : fpSelMicGbf;
-	const fpIsRinging = fpBadgeGbf <= 0 || (Boolean(effMetrics.ringAlert) && fpBadgeGbf < 3);
-	const fpIsGbfWarn = !fpIsRinging && fpBadgeGbf < 6;
+	const fpIsRinging = !isFpSelClosedLoop && (fpBadgeGbf <= 0 || (Boolean(effMetrics.ringAlert) && fpBadgeGbf < 3));
+	const fpIsGbfWarn = !isFpSelClosedLoop && !fpIsRinging && fpBadgeGbf < 6;
 	const fpSelSensMvPa = (fpSelMicMeta && typeof fpSelMicMeta.sensitivityMvPa === "number") ? fpSelMicMeta.sensitivityMvPa : null;
 	const fpSelSensDbvPa = (fpSelPerMic && typeof fpSelPerMic.sensitivityDbvPa === "number" && Number.isFinite(fpSelPerMic.sensitivityDbvPa))
 		? fpSelPerMic.sensitivityDbvPa
@@ -2806,8 +2872,27 @@ var Venue3D = ({
 	const activePeqBandIdx = v3dClamp(fpSelectedPeqBand, 0, peqBandsSafe.length - 1);
 	const activePeqBand = peqBandsSafe[activePeqBandIdx] || peqBandsSafe[0];
 	const fpPeqLabels = ["LF", "LM", "HM", "HF"];
-	const fpShowFbMarker = globalGbfDb < 6 && Number.isFinite(fpWorstFbHz);
+	const fpShowFbMarker = !isFpSelClosedLoop && globalGbfDb < 6 && Number.isFinite(fpWorstFbHz);
 	const fpFbMarkerX = v3dFreqToSvgX(fpWorstFbHz, peqSvgW);
+	const rpgState = (showState && showState.rpg) || {};
+	const rpgObjs = Array.isArray(rpgState.objectives) ? rpgState.objectives : [];
+	const rpgDoneCount = rpgObjs.filter((o) => o && o.done).length;
+	const rpgLevel = rpgState.level || 1;
+	const rpgXp = rpgState.xpEarned || 0;
+	const rpgPhaseLabel = (rpgState.phaseLabel && String(rpgState.phaseLabel).trim())
+		|| (showPhase === "idle" ? "STANDBY" : phaseMeta.label);
+	const fpNarratorText = showStatus === "idle"
+		? "Standby — Press GO or SK1 to begin. Faders stay under your manual control."
+		: (rpgState.narratorLine || "Monitor levels and watch the phase cues. Faders stay under your manual control.");
+	const fpNextPrepSummary = typeof rpgState.nextPrepSummary === "string" ? rpgState.nextPrepSummary.trim() : "";
+	const fpNextPrepSteps = Array.isArray(rpgState.nextPrepSteps) ? rpgState.nextPrepSteps : [];
+	const fpManualMixMode = (showState && typeof showState.manualMixMode === "boolean") ? showState.manualMixMode : true;
+	const rawPhaseCd = (showState && showState.phaseCountdown) || busCountdown || null;
+	const phaseCd = (rawPhaseCd && (rawPhaseCd.active || rawPhaseCd.isGo)) ? rawPhaseCd : null;
+	const phaseCdIsGo = Boolean(phaseCd && (phaseCd.isGo || Number(phaseCd.secondsLeft) <= 0));
+	const phaseCdFromLabel = phaseCd ? v3dGetPhaseMeta(phaseCd.fromPhase || showPhase).label : "";
+	const phaseCdToLabel = phaseCd ? (phaseCd.toPhaseLabel || v3dGetPhaseMeta(phaseCd.toPhase).label) : "";
+	const phaseCdSteps = (phaseCd && Array.isArray(phaseCd.prepSteps)) ? phaseCd.prepSteps : [];
 
 	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 		className: "grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch",
@@ -2898,7 +2983,8 @@ var Venue3D = ({
 						]
 					}),
 					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: `relative ${isFullscreen ? "flex-1 min-h-[460px]" : (isFirstPerson && fpExpanded ? "h-[580px]" : "h-[430px]")} bg-[#0B0E14] border border-[#222938] rounded overflow-hidden`,
+						className: `relative ${isFullscreen ? "flex-1" : ""} bg-[#0B0E14] border border-[#222938] rounded overflow-hidden`,
+						style: isFullscreen ? { minHeight: 460 } : { height: isFirstPerson && fpExpanded ? 580 : 430 },
 						children: [
 							/* @__PURE__ */ import_jsx_runtime.jsx("div", { ref: mountRef, "data-testid": "venue-3d-mount", className: "w-full h-full" }),
 							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -2918,10 +3004,19 @@ var Venue3D = ({
 								]
 							}),
 							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "absolute top-2.5 right-2.5 flex flex-col items-end gap-1.5 pointer-events-none",
+								className: "sf-v3d-tr-hud",
+								style: isFirstPerson
+									? {
+										maxHeight: fpExpanded ? "calc(100% - 288px)" : "calc(100% - 68px)",
+										display: "flex",
+										flexDirection: "column",
+										overflow: "hidden"
+									}
+									: void 0,
 								children: [
 									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 										className: "flex items-center gap-1.5",
+										style: { flexShrink: 0 },
 										children: [
 											/* @__PURE__ */ import_jsx_runtime.jsx("span", {
 												className: `sf-v3d-phase ${phaseMeta.cls}`,
@@ -2930,6 +3025,140 @@ var Venue3D = ({
 											(showStatus === "running" || showStatus === "paused" || showPhase === "soundcheck") && /* @__PURE__ */ import_jsx_runtime.jsx("span", {
 												className: "sf-v3d-chip tabular-nums",
 												children: v3dFormatCountdown(countdownVal)
+											})
+										]
+									}),
+									isFirstPerson && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										"data-testid": "venue-fp-objectives-popup",
+										className: `sf-v3d-fp-obj-popup phase-${showPhase}`,
+										children: [
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex items-center justify-between gap-1.5",
+												style: { flexShrink: 0 },
+												children: [
+													/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "flex items-center gap-1 min-w-0 flex-wrap",
+														children: [
+															/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																className: `sf-v3d-phase ${phaseMeta.cls}`,
+																style: { fontSize: "8.5px", padding: "1.5px 5px" },
+																children: rpgPhaseLabel
+															}),
+															/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																className: "sf-v3d-fp-xp-pill tabular-nums",
+																children: ["LV ", rpgLevel, " · ", rpgXp, " XP"]
+															})
+														]
+													}),
+													/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+														type: "button",
+														"data-testid": "venue-fp-objectives-toggle",
+														onClick: () => setFpObjMinimized((v) => !v),
+														className: "sf-v3d-btn",
+														style: { padding: "1.5px 6px", fontSize: "8.5px" },
+														title: fpObjMinimized ? "Expand objectives & narrator" : "Minimize objectives & narrator",
+														children: fpObjMinimized ? "Expand" : "Minimize"
+													})
+												]
+											}),
+											!fpObjMinimized && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "sf-v3d-fp-obj-body",
+												style: isFullscreen ? { maxHeight: "350px" } : void 0,
+												children: [
+													/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														"data-testid": "venue-fp-narrator-line",
+														className: "sf-v3d-fp-obj-narrator",
+														children: [
+															/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																className: "text-[8.5px] font-bold uppercase tracking-wider text-[#7DD3FC] mr-1.5",
+																children: "Narrator:"
+															}),
+															fpNarratorText
+														]
+													}),
+													(fpNextPrepSteps.length > 0 || fpNextPrepSummary) && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "sf-v3d-fp-obj-prep",
+														children: [
+															/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																className: "flex items-center justify-between gap-1",
+																children: [
+																	/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																		className: "px-1.5 py-0.5 rounded bg-[#2E2109] border border-[#F59E0B] text-[#FDE68A] text-[8px] font-bold uppercase tracking-wide",
+																		children: fpManualMixMode ? "Manual Faders" : "Cue Prep"
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																		className: "text-[8.5px] text-[#FDE68A]/85 font-semibold",
+																		children: "Your Next Move"
+																	})
+																]
+															}),
+															fpNextPrepSummary && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																className: "text-[9.5px] text-[#FEF3C7]",
+																children: fpNextPrepSummary
+															}),
+															fpNextPrepSteps.slice(0, 4).map((st, si) => /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																className: "sf-v3d-fp-obj-prep-chip",
+																children: (st && st.text) ? st.text : String(st || "")
+															}, si))
+														]
+													}),
+													rpgObjs.length > 0 && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "flex flex-col gap-1",
+														children: [
+															/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																className: "flex items-center justify-between text-[8.5px] font-bold uppercase tracking-wider text-[#94A3B8]",
+																children: [
+																	/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Objectives" }),
+																	/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: "tabular-nums text-[#7DD3FC]", children: [rpgDoneCount, " / ", rpgObjs.length] })
+																]
+															}),
+															rpgObjs.map((obj, oi) => /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																className: `sf-v3d-fp-obj-row ${obj && obj.done ? "is-done" : ""}`,
+																children: [
+																	/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																		className: "flex items-center gap-1.5 min-w-0",
+																		children: [
+																			/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																				className: obj && obj.done ? "text-[#10B981] font-bold shrink-0" : "text-[#64748B] shrink-0",
+																				children: obj && obj.done ? "✓" : "○"
+																			}),
+																			/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																				className: "truncate",
+																				title: (obj && obj.text) || "",
+																				children: (obj && obj.text) || ""
+																			})
+																		]
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																		className: "font-mono text-[8.5px] text-[#A7F3D0] shrink-0",
+																		children: ["+", (obj && obj.xp) || 0, " XP"]
+																	})
+																]
+															}, (obj && obj.id) || oi))
+														]
+													}),
+													/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "flex items-center gap-1.5 pt-0.5 border-t border-[#1C273B]",
+														children: [
+															/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																type: "button",
+																disabled: !runnerRefObj,
+																onClick: handleShowGo,
+																className: "sf-v3d-btn is-green flex-1",
+																style: { padding: "2.5px 6px", fontSize: "9px" },
+																children: "GO"
+															}),
+															/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																type: "button",
+																disabled: !runnerRefObj,
+																onClick: handleShowAdvancePhase,
+																className: "sf-v3d-btn is-amber flex-1",
+																style: { padding: "2.5px 6px", fontSize: "9px" },
+																children: "Next Phase"
+															})
+														]
+													})
+												]
 											})
 										]
 									}),
@@ -2943,7 +3172,7 @@ var Venue3D = ({
 										return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 											"data-testid": "venue-scenario-alert",
 											className: "sf-v3d-scenario-alert",
-											style: { flexDirection: "column", alignItems: "flex-end", gap: "3px", maxWidth: "300px" },
+											style: { flexDirection: "column", alignItems: "flex-end", gap: "3px", maxWidth: "300px", flexShrink: 0 },
 											title: scDesc || scTitle,
 											children: [
 												/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -3059,7 +3288,18 @@ var Venue3D = ({
 															const meterPct = v3dClamp(((meterDb + 54) / 54) * 100, 2, 100);
 															const meterColor = meterDb > -6 ? "#E53935" : meterDb > -18 ? "#F59E0B" : "#10B981";
 															const isClipLed = meterDb >= -1 || (typeof st.gain === "number" && st.gain >= 50 && !st.pad);
-															const isFbkLed = fpWorstMicId === ch && globalGbfDb < 4;
+															const stripMicEntry = v3dFindMicEntry(activeScene.mics, ch);
+															const stripMicId = (stripMicEntry && stripMicEntry.micId) || st.micId || null;
+															const stripPerMic = Array.isArray(effMetrics.perMic)
+																? (effMetrics.perMic.find((m) => m && m.stripId === ch) || null)
+																: null;
+															const stripPerMicByIdx = (effMetrics && effMetrics.perMic && effMetrics.perMic[ch]) ? effMetrics.perMic[ch] : null;
+															const isStripClosedLoop = Boolean(
+																(SF.acoustics && typeof SF.acoustics.isClosedLoopInput === "function" && SF.acoustics.isClosedLoopInput(stripMicId, st))
+																|| (stripPerMic && stripPerMic.closedLoop === true)
+																|| (stripPerMicByIdx && stripPerMicByIdx.closedLoop === true && (stripPerMicByIdx.stripId == null || stripPerMicByIdx.stripId === ch))
+															);
+															const isFbkLed = !isStripClosedLoop && fpWorstMicId === ch && globalGbfDb < 4;
 															const isSel = !isBusTarget && ch === fpSelectedCh;
 															const isScen = scenarioHighlight.offendingChs.has(ch);
 															const isHwMoving = fpHwGlowKey === dragKey;
@@ -3092,7 +3332,7 @@ var Venue3D = ({
 																					}),
 																					/* @__PURE__ */ import_jsx_runtime.jsx("span", {
 																						className: `sf-v3d-fp-led ${isFbkLed ? "is-fbk" : ""}`,
-																						title: "FBK"
+																						title: isStripClosedLoop ? "Closed-Loop Line/DI (No Feedback)" : "FBK"
 																					})
 																				]
 																			})
@@ -3305,10 +3545,12 @@ var Venue3D = ({
 															}),
 															/* @__PURE__ */ import_jsx_runtime.jsx("span", {
 																"data-testid": "venue-fp-gbf-badge",
-																className: `sf-v3d-fp-gbf-badge ${fpIsRinging ? "is-ring" : (fpIsGbfWarn ? "is-warn" : "")}`,
-																children: fpIsRinging
-																	? `RING ${v3dFmtHz(fpWorstFbHz)}`
-																	: `GBF ${fpBadgeGbf >= 0 ? "+" : ""}${fpBadgeGbf.toFixed(1)} dB${wallSharePct != null ? ` · Walls ${wallSharePct}%` : ""}`
+																className: `sf-v3d-fp-gbf-badge ${isFpSelClosedLoop ? "is-closed-loop" : (fpIsRinging ? "is-ring" : (fpIsGbfWarn ? "is-warn" : ""))}`,
+																children: isFpSelClosedLoop
+																	? "LINE / DI · NO FEEDBACK"
+																	: (fpIsRinging
+																		? `RING ${v3dFmtHz(fpWorstFbHz)}`
+																		: `GBF ${fpBadgeGbf >= 0 ? "+" : ""}${fpBadgeGbf.toFixed(1)} dB${wallSharePct != null ? ` · Walls ${wallSharePct}%` : ""}`)
 															})
 														]
 													}),
@@ -3642,13 +3884,11 @@ var Venue3D = ({
 																				})
 																			]
 																		}),
-																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-																			className: "text-[8px] text-[#94A3B8] tabular-nums",
-																			children: [
-																				"Mic Sens: ",
-																				fpSelSensMvPa != null ? `${fpSelSensMvPa} mV/Pa` : "—",
-																				fpSelSensDbvPa != null ? ` (${fpSelSensDbvPa} dBV/Pa)` : ""
-																			]
+																		/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																			className: isFpSelClosedLoop ? "text-[8px] text-[#7DD3FC] font-semibold" : "text-[8px] text-[#94A3B8] tabular-nums",
+																			children: isFpSelClosedLoop
+																				? "Closed-Loop Line/DI — Immune to Acoustic Feedback"
+																				: `Mic Sens: ${fpSelSensMvPa != null ? `${fpSelSensMvPa} mV/Pa` : "—"}${fpSelSensDbvPa != null ? ` (${fpSelSensDbvPa} dBV/Pa)` : ""}`
 																		})
 																	]
 																}),
@@ -3894,6 +4134,65 @@ var Venue3D = ({
 										]
 									})
 								]
+							}),
+							phaseCd && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								"data-testid": "venue-phase-countdown",
+								className: "sf-v3d-countdown-backdrop",
+								style: isFirstPerson && fpExpanded ? { padding: "10px 16px 274px" } : void 0,
+								children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: `sf-v3d-countdown-card ${phaseCdIsGo ? "is-go" : ""}`,
+									style: isFirstPerson && fpExpanded ? { maxHeight: "100%", overflowY: "auto" } : void 0,
+									children: [
+										/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "text-[11px] font-bold uppercase tracking-widest text-[#FDE68A]",
+											children: [phaseCdFromLabel, " → ", phaseCdToLabel]
+										}),
+										/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+											"data-testid": "venue-countdown-number",
+											className: `sf-v3d-countdown-ring sf-v3d-countdown-num-anim ${phaseCdIsGo ? "is-go" : ""}`,
+											children: phaseCdIsGo ? "GO!" : String(Math.max(1, Math.ceil(Number(phaseCd.secondsLeft) || 1)))
+										}, phaseCdIsGo ? "go" : String(Math.max(1, Math.ceil(Number(phaseCd.secondsLeft) || 1)))),
+										(phaseCd.narratorPrep || phaseCd.prepSummary || phaseCdSteps.length > 0) && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											"data-testid": "venue-countdown-prep",
+											className: "sf-v3d-countdown-prep flex flex-col gap-1.5",
+											children: [
+												/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+													className: "font-medium",
+													children: phaseCd.narratorPrep || phaseCd.prepSummary || ""
+												}),
+												phaseCdSteps.length > 0 && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+													className: "flex flex-wrap gap-1",
+													children: phaseCdSteps.slice(0, 6).map((st, si) => /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+														className: "sf-v3d-fp-obj-prep-chip",
+														children: (st && st.text) ? st.text : String(st || "")
+													}, si))
+												})
+											]
+										}),
+										/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "flex items-center justify-center gap-2 w-full",
+											children: [
+												/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+													type: "button",
+													"data-testid": "venue-countdown-skip",
+													onClick: handleSkipCountdown,
+													className: "sf-v3d-btn is-green flex-1",
+													style: { padding: "6px 12px", fontSize: "11px" },
+													children: "GO Now"
+												}),
+												/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+													type: "button",
+													"data-testid": "venue-countdown-cancel",
+													disabled: phaseCdIsGo,
+													onClick: handleCancelCountdown,
+													className: "sf-v3d-btn flex-1",
+													style: { padding: "6px 12px", fontSize: "11px" },
+													children: "Cancel"
+												})
+											]
+										})
+									]
+								})
 							})
 						]
 					}),

@@ -103,20 +103,33 @@ var WebAudioMixerEngine = (function () {
 		};
 	}
 
-	function getMicVoicing(scene, stripIdx) {
-		var A = SF.acoustics;
-		if (!A || typeof A.micResponseDb !== "function") return { lowDb: 0, midDb: 0, highDb: 0 };
-		var micEntry = null;
+	function findSceneMicEntry(scene, stripIdx) {
 		if (scene && Array.isArray(scene.mics)) {
 			for (var i = 0; i < scene.mics.length; i++) {
-				if (scene.mics[i] && scene.mics[i].stripId === stripIdx) {
-					micEntry = scene.mics[i];
-					break;
-				}
+				if (scene.mics[i] && scene.mics[i].stripId === stripIdx) return scene.mics[i];
 			}
-			if (!micEntry) micEntry = scene.mics[stripIdx];
+			return scene.mics[stripIdx] || null;
 		}
-		var micId = (micEntry && micEntry.micId) || "sm58";
+		return null;
+	}
+
+	function isStripClosedLoop(scene, stripIdx, strip) {
+		var A = SF.acoustics;
+		if (!A || typeof A.isClosedLoopInput !== "function") return false;
+		var micEntry = findSceneMicEntry(scene, stripIdx);
+		var micId = (micEntry && micEntry.micId) || (strip && strip.micId) || null;
+		return Boolean(A.isClosedLoopInput(micId, strip));
+	}
+
+	function getMicVoicing(scene, stripIdx, strip) {
+		var A = SF.acoustics;
+		if (!A || typeof A.micResponseDb !== "function") return { lowDb: 0, midDb: 0, highDb: 0 };
+		var micEntry = findSceneMicEntry(scene, stripIdx);
+		var resolvedMicId = (micEntry && micEntry.micId) || (strip && strip.micId) || null;
+		if (typeof A.isClosedLoopInput === "function" && A.isClosedLoopInput(resolvedMicId, strip)) {
+			return { lowDb: 0, midDb: 0, highDb: 0 };
+		}
+		var micId = resolvedMicId || "sm58";
 		var distM = (micEntry && typeof micEntry.sourceDistM === "number") ? micEntry.sourceDistM : 0.15;
 		var arr = A.micResponseDb(micId, { angleDeg: 0, distanceM: distM, freqsHz: [100, 1000, 4800] });
 		return fitThreeBandVoicing(arr, 0, 1, 2);
@@ -1016,7 +1029,7 @@ var WebAudioMixerEngine = (function () {
 			}
 
 			// Mic coloration model
-			applyThreeBandVoicingJs(cL, cR, getMicVoicing(scene, i), sr);
+			applyThreeBandVoicingJs(cL, cR, getMicVoicing(scene, i, s), sr);
 
 			// Preamp gain (head of strip chain, before polarity/HPF/PEQ/gate/comp/sends/PAFL)
 			var preampLin = computePreampGainLin(s);
@@ -1428,7 +1441,7 @@ var WebAudioMixerEngine = (function () {
 			var srcNode = ctx.createBufferSource();
 			srcNode.buffer = renderStripAudioBuffer(ctx, spec, s, i, durSec, seed + i * 37);
 
-			var mv = getMicVoicing(scene, i);
+			var mv = getMicVoicing(scene, i, s);
 			var mLo = ctx.createBiquadFilter(); mLo.type = "lowshelf"; mLo.frequency.value = 120; mLo.gain.value = mv.lowDb;
 			var mMd = ctx.createBiquadFilter(); mMd.type = "peaking"; mMd.frequency.value = 1000; mMd.Q.value = 0.9; mMd.gain.value = mv.midDb;
 			var mHi = ctx.createBiquadFilter(); mHi.type = "highshelf"; mHi.frequency.value = 4800; mHi.gain.value = mv.highDb;
@@ -1537,9 +1550,143 @@ var WebAudioMixerEngine = (function () {
 		};
 	}
 
+	SF.audio = SF.audio || {};
+	var _sharedCueCtx = null;
+
+	function getCueAudioContext(preferredCtx) {
+		if (preferredCtx && preferredCtx.state !== "closed" && typeof preferredCtx.createOscillator === "function" && typeof preferredCtx.createGain === "function") {
+			return preferredCtx;
+		}
+		if (SF.engine && SF.engine.ctx && SF.engine.ctx.state !== "closed" && typeof SF.engine.ctx.createOscillator === "function" && typeof SF.engine.ctx.createGain === "function") {
+			return SF.engine.ctx;
+		}
+		if (_sharedCueCtx && _sharedCueCtx.state !== "closed") {
+			return _sharedCueCtx;
+		}
+		var AC = (typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext))
+			|| (typeof globalThis !== "undefined" && (globalThis.AudioContext || globalThis.webkitAudioContext));
+		if (!AC) return null;
+		try {
+			_sharedCueCtx = new AC();
+			return _sharedCueCtx;
+		} catch {
+			return null;
+		}
+	}
+
+	function setAudioParamAt(param, val, t) {
+		if (!param) return;
+		if (typeof param.setValueAtTime === "function") param.setValueAtTime(val, t);
+		param.value = val;
+	}
+
+	function rampAudioParamTo(param, val, t) {
+		if (!param) return;
+		if (typeof param.exponentialRampToValueAtTime === "function") {
+			param.exponentialRampToValueAtTime(Math.max(0.0001, val), t);
+		} else if (typeof param.linearRampToValueAtTime === "function") {
+			param.linearRampToValueAtTime(val, t);
+		} else {
+			param.value = val;
+		}
+	}
+
+	function playCountdownCueInternal(preferredCtx, step, label, opts) {
+		var o = opts && typeof opts === "object" ? opts : {};
+		var rawStep = Number(step);
+		var sVal = Number.isFinite(rawStep) ? Math.max(0, Math.round(rawStep)) : 0;
+		var mode = sVal === 0 ? "go" : "tick";
+		var freqHz = sVal === 0 ? 1046.5 : (sVal === 1 ? 988 : (sVal === 2 ? 880 : (sVal === 3 ? 784 : 660)));
+		var played = false;
+
+		var ctx = getCueAudioContext(preferredCtx);
+		if (ctx && ctx.destination) {
+			try {
+				if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+					var rp = ctx.resume();
+					if (rp && typeof rp.catch === "function") rp.catch(function () {});
+				}
+				var now = (typeof ctx.currentTime === "number" && Number.isFinite(ctx.currentTime)) ? ctx.currentTime : 0;
+				var env = ctx.createGain();
+				env.connect(ctx.destination);
+
+				if (sVal > 0) {
+					var oscSin = ctx.createOscillator();
+					var oscTri = ctx.createOscillator();
+					var gSin = ctx.createGain();
+					var gTri = ctx.createGain();
+					oscSin.type = "sine";
+					oscTri.type = "triangle";
+					setAudioParamAt(oscSin.frequency, freqHz, now);
+					setAudioParamAt(oscTri.frequency, freqHz, now);
+					setAudioParamAt(gSin.gain, 0.7, now);
+					setAudioParamAt(gTri.gain, 0.3, now);
+					setAudioParamAt(env.gain, 0.0001, now);
+					if (typeof env.gain.linearRampToValueAtTime === "function") env.gain.linearRampToValueAtTime(0.2, now + 0.006);
+					else env.gain.value = 0.2;
+					rampAudioParamTo(env.gain, 0.0001, now + 0.095);
+					oscSin.connect(gSin);
+					oscTri.connect(gTri);
+					gSin.connect(env);
+					gTri.connect(env);
+					oscSin.start(now);
+					oscTri.start(now);
+					oscSin.stop(now + 0.11);
+					oscTri.stop(now + 0.11);
+				} else {
+					var oscRoot = ctx.createOscillator();
+					var oscFifth = ctx.createOscillator();
+					var gRoot = ctx.createGain();
+					var gFifth = ctx.createGain();
+					oscRoot.type = "sine";
+					oscFifth.type = "triangle";
+					setAudioParamAt(oscRoot.frequency, 1046.5, now);
+					setAudioParamAt(oscFifth.frequency, 1568, now);
+					setAudioParamAt(gRoot.gain, 0.6, now);
+					setAudioParamAt(gFifth.gain, 0.4, now);
+					setAudioParamAt(env.gain, 0.0001, now);
+					if (typeof env.gain.linearRampToValueAtTime === "function") env.gain.linearRampToValueAtTime(0.25, now + 0.006);
+					else env.gain.value = 0.25;
+					rampAudioParamTo(env.gain, 0.0001, now + 0.246);
+					oscRoot.connect(gRoot);
+					oscFifth.connect(gFifth);
+					gRoot.connect(env);
+					gFifth.connect(env);
+					oscRoot.start(now);
+					oscFifth.start(now);
+					oscRoot.stop(now + 0.26);
+					oscFifth.stop(now + 0.26);
+				}
+				played = true;
+			} catch {
+				played = false;
+			}
+		}
+
+		if (o.voiceEnabled === true && typeof speechSynthesis !== "undefined" && speechSynthesis && typeof speechSynthesis.speak === "function") {
+			try {
+				var Utter = typeof SpeechSynthesisUtterance === "function" ? SpeechSynthesisUtterance : null;
+				if (Utter) {
+					var cueText = sVal > 0 ? String(sVal) : ("Go! " + (label || ""));
+					var utter = new Utter(cueText.trim());
+					utter.rate = 1.15;
+					speechSynthesis.speak(utter);
+				}
+			} catch {}
+		}
+
+		return { played: played, step: sVal, freqHz: freqHz, mode: mode };
+	}
+
+	SF.audio.playCountdownCue = function (step, label, opts) {
+		return playCountdownCueInternal(null, step, label, opts);
+	};
+
 	SF.engineHelpers = {
 		isSendPre: isSendPre,
 		isSendAssigned: isSendAssigned,
+		isStripClosedLoop: isStripClosedLoop,
+		getMicVoicing: getMicVoicing,
 		computePreampDeltaDb: computePreampDeltaDb,
 		computePreampGainLin: computePreampGainLin,
 		computeStripGainLin: computeStripGainLin,
@@ -2080,9 +2227,10 @@ var WebAudioMixerEngine = (function () {
 		_applyTransducerFilters() {
 			if (!this.ctx) return;
 			var now = this.ctx.currentTime;
+			var lastStrips = (this._lastSnapshot && Array.isArray(this._lastSnapshot.strips)) ? this._lastSnapshot.strips : [];
 			for (var i = 0; i < this.chains.length; i++) {
 				var ch = this.chains[i];
-				var mv = getMicVoicing(this.scene, i);
+				var mv = getMicVoicing(this.scene, i, lastStrips[i]);
 				if (ch.micFilters && ch.micFilters.length === 3) {
 					ch.micFilters[0].gain.setTargetAtTime(mv.lowDb, now, 0.03);
 					ch.micFilters[1].gain.setTargetAtTime(mv.midDb, now, 0.03);
@@ -2206,8 +2354,15 @@ var WebAudioMixerEngine = (function () {
 				var s = strips[idx];
 				if (!s) continue;
 				var inputActive = isPatchInputActive(idx);
+				var closedLoop = isStripClosedLoop(this.scene, idx, s);
+				if (n.micFilters && n.micFilters.length === 3) {
+					var mvSync = getMicVoicing(this.scene, idx, s);
+					n.micFilters[0].gain.setTargetAtTime(mvSync.lowDb, now, 0.03);
+					n.micFilters[1].gain.setTargetAtTime(mvSync.midDb, now, 0.03);
+					n.micFilters[2].gain.setTargetAtTime(mvSync.highDb, now, 0.03);
+				}
 				if (n.roomPickupGain) {
-					var rpActive = this.enabled && this.roomSimEnabled && !roomMeta.isOutdoor && !anyPafl && !s.mute && inputActive;
+					var rpActive = this.enabled && this.roomSimEnabled && !roomMeta.isOutdoor && !anyPafl && !s.mute && inputActive && !closedLoop;
 					var rpLin = 0;
 					if (rpActive) {
 						var micQ = getMicDirectivityQForStrip(this.scene, idx);
@@ -2373,7 +2528,7 @@ var WebAudioMixerEngine = (function () {
 					var rpCh = this.chains[rpi];
 					var rpSt = rpStrips[rpi];
 					if (!rpCh || !rpCh.roomPickupGain) continue;
-					var rpActive = this.enabled && this.roomSimEnabled && !rpMeta.isOutdoor && !rpPafl && rpSt && !rpSt.mute && isPatchInputActive(rpi);
+					var rpActive = this.enabled && this.roomSimEnabled && !rpMeta.isOutdoor && !rpPafl && rpSt && !rpSt.mute && isPatchInputActive(rpi) && !isStripClosedLoop(this.scene, rpi, rpSt);
 					var rpVal = rpActive ? (0.0012 * (1 / Math.sqrt(Math.max(1, getMicDirectivityQForStrip(this.scene, rpi)))) * rpMeta.liveliness) : 0;
 					rpCh.roomPickupGain.gain.setTargetAtTime(rpVal, rpNow, 0.03);
 				}
@@ -2470,6 +2625,10 @@ var WebAudioMixerEngine = (function () {
 				levelDb: levelDb,
 				effectiveGainLin: enabled ? dbToLin(levelDb) : 0
 			};
+		}
+
+		playCountdownCue(step, label, opts) {
+			return playCountdownCueInternal(this.ctx, step, label, opts);
 		}
 
 		auditionSource(spec, opts) {

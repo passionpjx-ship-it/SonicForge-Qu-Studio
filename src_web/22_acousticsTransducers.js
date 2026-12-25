@@ -444,6 +444,53 @@ SF.acoustics = SF.acoustics || {};
 			selfNoiseDbA: 28.0,
 			maxSplDb: 124.0,
 			hpfHintHz: 140
+		},
+		// Closed-loop electrical (non-microphone) inputs: zero acoustic pickup, flat FR, no proximity,
+		// excluded from acoustic feedback loops, NOM open-mic counts, and stage bleed.
+		direct_line: {
+			id: "direct_line",
+			name: "Direct Line / Laptop (Closed Loop)",
+			type: "line",
+			pattern: "direct",
+			acousticPickup: false,
+			isMicrophone: false,
+			polarAlpha: 0,
+			fr: [pt(20, 0), pt(1000, 0), pt(20000, 0)],
+			proximity: { refDistM: 0.5, maxDb: 0, cornerHz: 100, portDistM: 0 },
+			sensitivityMvPa: 0,
+			selfNoiseDbA: 0,
+			maxSplDb: 200,
+			hpfHintHz: 20
+		},
+		di_box: {
+			id: "di_box",
+			name: "Active DI Box (Direct — No Feedback)",
+			type: "di",
+			pattern: "direct",
+			acousticPickup: false,
+			isMicrophone: false,
+			polarAlpha: 0,
+			fr: [pt(20, 0), pt(1000, 0), pt(20000, 0)],
+			proximity: { refDistM: 0.5, maxDb: 0, cornerHz: 100, portDistM: 0 },
+			sensitivityMvPa: 0,
+			selfNoiseDbA: 0,
+			maxSplDb: 200,
+			hpfHintHz: 30
+		},
+		playback_stereo: {
+			id: "playback_stereo",
+			name: "Playback / Video Feed (Closed Loop)",
+			type: "line",
+			pattern: "direct",
+			acousticPickup: false,
+			isMicrophone: false,
+			polarAlpha: 0,
+			fr: [pt(20, 0), pt(1000, 0), pt(20000, 0)],
+			proximity: { refDistM: 0.5, maxDb: 0, cornerHz: 100, portDistM: 0 },
+			sensitivityMvPa: 0,
+			selfNoiseDbA: 0,
+			maxSplDb: 200,
+			hpfHintHz: 20
 		}
 	};
 
@@ -482,6 +529,11 @@ SF.acoustics = SF.acoustics || {};
 			id: "boundary",
 			label: "Boundary",
 			ids: ["pzm_boundary"]
+		},
+		closed_loop_line: {
+			id: "closed_loop_line",
+			label: "Direct Line / DI / Laptop (Closed Loop — No Feedback)",
+			ids: ["direct_line", "di_box", "playback_stereo"]
 		}
 	};
 
@@ -695,12 +747,38 @@ SF.acoustics = SF.acoustics || {};
 		};
 	}
 
+	var CLOSED_LOOP_NAME_RE = /\b(laptop|playback|walk-?in|video|tracks?|line\s*in|direct\s*line|aux\s*in|usb|mp3|ipad)\b/i;
+
+	function isClosedLoopInput(micIdOrSpec, strip) {
+		if (strip && (strip.closedLoop === true || strip.inputType === "line" || strip.inputType === "di" || strip.acousticPickup === false)) {
+			return true;
+		}
+		var micSpec = null;
+		var hasMicId = false;
+		if (micIdOrSpec && typeof micIdOrSpec === "object") {
+			micSpec = micIdOrSpec;
+			hasMicId = true;
+		} else if (typeof micIdOrSpec === "string" && micIdOrSpec.trim()) {
+			micSpec = MICS[micIdOrSpec.trim()] || null;
+			hasMicId = true;
+		}
+		if (micSpec && (micSpec.acousticPickup === false || micSpec.isMicrophone === false || micSpec.type === "line" || micSpec.type === "di" || micSpec.pattern === "direct")) {
+			return true;
+		}
+		if (!hasMicId && strip) {
+			var label = [strip.name, strip.roleNote, strip.sourceNote].filter(Boolean).join(" ");
+			if (label && CLOSED_LOOP_NAME_RE.test(label)) return true;
+		}
+		return false;
+	}
+
 	function getMic(id) {
 		if (id && typeof id === "object" && id.fr) return id;
 		return MICS[id] || MICS.sm58;
 	}
 
 	function micPolarDbAtFreq(mic, angleDeg, freqHz) {
+		if (mic && isClosedLoopInput(mic)) return 0;
 		var rad = Math.abs((Number(angleDeg) || 0) * Math.PI / 180);
 		if (rad > Math.PI) rad = Math.abs(((rad + Math.PI) % (2 * Math.PI)) - Math.PI);
 		var alpha0 = mic.polarAlpha;
@@ -732,6 +810,7 @@ SF.acoustics = SF.acoustics || {};
 	//   |P_grad / P_free| = sqrt(1 + ((1 - alpha) / (k * d_eff))^2)
 	// normalized to refDistM, smoothly capped at maxDb via tanh. Zero for omni/boundary (alpha=1).
 	function micProximityDbAtFreq(mic, distanceM, freqHz) {
+		if (mic && isClosedLoopInput(mic)) return 0;
 		var grad = 1 - mic.polarAlpha;
 		var prox = mic.proximity || { refDistM: 0.5, maxDb: 0, cornerHz: 200, portDistM: 0.032 };
 		if (grad <= 0.001 || prox.maxDb <= 0.001) return 0;
@@ -754,11 +833,14 @@ SF.acoustics = SF.acoustics || {};
 	function micResponseDb(micId, opts) {
 		var mic = getMic(micId);
 		var o = opts && typeof opts === "object" ? opts : {};
+		var freqs = o.freqsHz && o.freqsHz.length ? o.freqsHz : BANDS;
+		var out = new Float32Array(freqs.length);
+		if (isClosedLoopInput(mic)) {
+			return out;
+		}
 		var angleDeg = o.angleDeg != null ? o.angleDeg : 0;
 		var distanceM = o.distanceM != null ? o.distanceM : (mic.proximity ? mic.proximity.refDistM : 0.5);
-		var freqs = o.freqsHz && o.freqsHz.length ? o.freqsHz : BANDS;
 		var wornPos = o.wornPosition || null;
-		var out = new Float32Array(freqs.length);
 		for (var i = 0; i < freqs.length; i++) {
 			var f = Math.max(20, freqs[i]);
 			var frDb = A.interpPointsDb(mic.fr, f);
@@ -1314,6 +1396,7 @@ SF.acoustics = SF.acoustics || {};
 	A.SPEAKERS = SPEAKERS;
 	A.SPEAKER_CATEGORIES = SPEAKER_CATEGORIES;
 	A.getMic = getMic;
+	A.isClosedLoopInput = isClosedLoopInput;
 	A.getSpeaker = getSpeaker;
 	A.micPolarDbAtFreq = micPolarDbAtFreq;
 	A.micProximityDbAtFreq = micProximityDbAtFreq;

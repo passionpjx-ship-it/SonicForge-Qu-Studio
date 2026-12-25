@@ -14651,6 +14651,10 @@ function computeAcoustics(params) {
 	const idealDelayMs = Math.round((room.l * 0.6 / 343) * 1000);
 	const delayErrMs = Math.abs(mtxDelayMs - idealDelayMs);
 	const vox = strips[3];
+	const voxClosedLoop = Boolean(
+		vox && SF.acoustics && typeof SF.acoustics.isClosedLoopInput === "function" &&
+		SF.acoustics.isClosedLoopInput(vox.micId || (micPattern === "direct" ? "direct_line" : null), vox)
+	);
 	const patFactor = micPattern === "omni" ? 1.42 : micPattern === "condenser" ? 1.18 : micPattern === "supercardioid" ? 0.92 : 0.85;
 	const wedgeFactor = wedgeProfile === "horn15" ? 1.18 : 0.95;
 	// BUG FIX: read M1 monitor bus GEQ cuts first instead of LR-only geqCuts
@@ -14666,8 +14670,10 @@ function computeAcoustics(params) {
 	const drillBoost = ringDrillActive ? 1.55 : 1;
 	const sendM1 = vox?.sends?.M1 ?? -20;
 	const sendNorm = Math.max(0, (sendM1 + 60) / 70) * m1Trim * drillBoost;
-	const loopGain = !vox || vox.mute ? 0.04 : Math.min(1.45, Math.max(0.01, sendNorm * preampFactor * patFactor * wedgeFactor * totalEqRelief * (1 + rt60 * 0.14)));
-	const gbfDb = (1 - loopGain) * 16;
+	const loopGain = voxClosedLoop
+		? 0.01
+		: (!vox || vox.mute ? 0.04 : Math.min(1.45, Math.max(0.01, sendNorm * preampFactor * patFactor * wedgeFactor * totalEqRelief * (1 + rt60 * 0.14))));
+	const gbfDb = voxClosedLoop ? 48 : (1 - loopGain) * 16;
 	const lrMaster = busMasters.LR ?? { fader: 0, mute: false, pafl: false };
 	const fohSpl = lrMaster.mute ? 54 : Math.round(92 + lrMaster.fader * 0.7);
 	const wedgeSpl = m1Master.mute || !vox || vox.mute ? 55 : Math.round(94 + (sendM1 + 12) * 0.65 + m1Master.fader * 0.6);
@@ -14679,7 +14685,7 @@ function computeAcoustics(params) {
 		delayErrMs,
 		loopGain: Number(loopGain.toFixed(3)),
 		gbfDb: Number(gbfDb.toFixed(1)),
-		ringAlert: loopGain >= 0.95
+		ringAlert: !voxClosedLoop && loopGain >= 0.95
 	};
 }
 
@@ -16428,6 +16434,53 @@ SF.acoustics = SF.acoustics || {};
 			selfNoiseDbA: 28.0,
 			maxSplDb: 124.0,
 			hpfHintHz: 140
+		},
+		// Closed-loop electrical (non-microphone) inputs: zero acoustic pickup, flat FR, no proximity,
+		// excluded from acoustic feedback loops, NOM open-mic counts, and stage bleed.
+		direct_line: {
+			id: "direct_line",
+			name: "Direct Line / Laptop (Closed Loop)",
+			type: "line",
+			pattern: "direct",
+			acousticPickup: false,
+			isMicrophone: false,
+			polarAlpha: 0,
+			fr: [pt(20, 0), pt(1000, 0), pt(20000, 0)],
+			proximity: { refDistM: 0.5, maxDb: 0, cornerHz: 100, portDistM: 0 },
+			sensitivityMvPa: 0,
+			selfNoiseDbA: 0,
+			maxSplDb: 200,
+			hpfHintHz: 20
+		},
+		di_box: {
+			id: "di_box",
+			name: "Active DI Box (Direct — No Feedback)",
+			type: "di",
+			pattern: "direct",
+			acousticPickup: false,
+			isMicrophone: false,
+			polarAlpha: 0,
+			fr: [pt(20, 0), pt(1000, 0), pt(20000, 0)],
+			proximity: { refDistM: 0.5, maxDb: 0, cornerHz: 100, portDistM: 0 },
+			sensitivityMvPa: 0,
+			selfNoiseDbA: 0,
+			maxSplDb: 200,
+			hpfHintHz: 30
+		},
+		playback_stereo: {
+			id: "playback_stereo",
+			name: "Playback / Video Feed (Closed Loop)",
+			type: "line",
+			pattern: "direct",
+			acousticPickup: false,
+			isMicrophone: false,
+			polarAlpha: 0,
+			fr: [pt(20, 0), pt(1000, 0), pt(20000, 0)],
+			proximity: { refDistM: 0.5, maxDb: 0, cornerHz: 100, portDistM: 0 },
+			sensitivityMvPa: 0,
+			selfNoiseDbA: 0,
+			maxSplDb: 200,
+			hpfHintHz: 20
 		}
 	};
 
@@ -16466,6 +16519,11 @@ SF.acoustics = SF.acoustics || {};
 			id: "boundary",
 			label: "Boundary",
 			ids: ["pzm_boundary"]
+		},
+		closed_loop_line: {
+			id: "closed_loop_line",
+			label: "Direct Line / DI / Laptop (Closed Loop — No Feedback)",
+			ids: ["direct_line", "di_box", "playback_stereo"]
 		}
 	};
 
@@ -16679,12 +16737,38 @@ SF.acoustics = SF.acoustics || {};
 		};
 	}
 
+	var CLOSED_LOOP_NAME_RE = /\b(laptop|playback|walk-?in|video|tracks?|line\s*in|direct\s*line|aux\s*in|usb|mp3|ipad)\b/i;
+
+	function isClosedLoopInput(micIdOrSpec, strip) {
+		if (strip && (strip.closedLoop === true || strip.inputType === "line" || strip.inputType === "di" || strip.acousticPickup === false)) {
+			return true;
+		}
+		var micSpec = null;
+		var hasMicId = false;
+		if (micIdOrSpec && typeof micIdOrSpec === "object") {
+			micSpec = micIdOrSpec;
+			hasMicId = true;
+		} else if (typeof micIdOrSpec === "string" && micIdOrSpec.trim()) {
+			micSpec = MICS[micIdOrSpec.trim()] || null;
+			hasMicId = true;
+		}
+		if (micSpec && (micSpec.acousticPickup === false || micSpec.isMicrophone === false || micSpec.type === "line" || micSpec.type === "di" || micSpec.pattern === "direct")) {
+			return true;
+		}
+		if (!hasMicId && strip) {
+			var label = [strip.name, strip.roleNote, strip.sourceNote].filter(Boolean).join(" ");
+			if (label && CLOSED_LOOP_NAME_RE.test(label)) return true;
+		}
+		return false;
+	}
+
 	function getMic(id) {
 		if (id && typeof id === "object" && id.fr) return id;
 		return MICS[id] || MICS.sm58;
 	}
 
 	function micPolarDbAtFreq(mic, angleDeg, freqHz) {
+		if (mic && isClosedLoopInput(mic)) return 0;
 		var rad = Math.abs((Number(angleDeg) || 0) * Math.PI / 180);
 		if (rad > Math.PI) rad = Math.abs(((rad + Math.PI) % (2 * Math.PI)) - Math.PI);
 		var alpha0 = mic.polarAlpha;
@@ -16716,6 +16800,7 @@ SF.acoustics = SF.acoustics || {};
 	//   |P_grad / P_free| = sqrt(1 + ((1 - alpha) / (k * d_eff))^2)
 	// normalized to refDistM, smoothly capped at maxDb via tanh. Zero for omni/boundary (alpha=1).
 	function micProximityDbAtFreq(mic, distanceM, freqHz) {
+		if (mic && isClosedLoopInput(mic)) return 0;
 		var grad = 1 - mic.polarAlpha;
 		var prox = mic.proximity || { refDistM: 0.5, maxDb: 0, cornerHz: 200, portDistM: 0.032 };
 		if (grad <= 0.001 || prox.maxDb <= 0.001) return 0;
@@ -16738,11 +16823,14 @@ SF.acoustics = SF.acoustics || {};
 	function micResponseDb(micId, opts) {
 		var mic = getMic(micId);
 		var o = opts && typeof opts === "object" ? opts : {};
+		var freqs = o.freqsHz && o.freqsHz.length ? o.freqsHz : BANDS;
+		var out = new Float32Array(freqs.length);
+		if (isClosedLoopInput(mic)) {
+			return out;
+		}
 		var angleDeg = o.angleDeg != null ? o.angleDeg : 0;
 		var distanceM = o.distanceM != null ? o.distanceM : (mic.proximity ? mic.proximity.refDistM : 0.5);
-		var freqs = o.freqsHz && o.freqsHz.length ? o.freqsHz : BANDS;
 		var wornPos = o.wornPosition || null;
-		var out = new Float32Array(freqs.length);
 		for (var i = 0; i < freqs.length; i++) {
 			var f = Math.max(20, freqs[i]);
 			var frDb = A.interpPointsDb(mic.fr, f);
@@ -17298,6 +17386,7 @@ SF.acoustics = SF.acoustics || {};
 	A.SPEAKERS = SPEAKERS;
 	A.SPEAKER_CATEGORIES = SPEAKER_CATEGORIES;
 	A.getMic = getMic;
+	A.isClosedLoopInput = isClosedLoopInput;
 	A.getSpeaker = getSpeaker;
 	A.micPolarDbAtFreq = micPolarDbAtFreq;
 	A.micProximityDbAtFreq = micProximityDbAtFreq;
@@ -17533,6 +17622,10 @@ SF.acoustics = SF.acoustics || {};
 		};
 	}
 
+	function isClosedLoop(micIdOrSpec, strip) {
+		return Boolean(A && typeof A.isClosedLoopInput === "function" && A.isClosedLoopInput(micIdOrSpec, strip));
+	}
+
 	function computeBleedMatrix(scene, strips) {
 		var sc = scene && scene.mics ? scene : createDefaultAcousticScene(scene && scene.room ? scene.room : "club", strips);
 		var roomInfo = A.computeRoom(sc.room);
@@ -17545,10 +17638,13 @@ SF.acoustics = SF.acoustics || {};
 
 		var srcPositions = new Array(n);
 		var micEntries = new Array(n);
+		var closedFlags = new Array(n);
 		for (var idx = 0; idx < n; idx++) {
 			var me = sc.mics[idx] || { id: "mic-" + idx, micId: "sm58", stripId: idx, pos: { x: 0, y: 1.4, z: -4 }, aim: { az: 180, el: 0 }, sourceDistM: 0.15 };
+			var sEntry = Array.isArray(strips) ? strips[idx] : null;
 			micEntries[idx] = me;
-			srcPositions[idx] = getSourcePosFromMic(me, Array.isArray(strips) ? strips[idx] : null);
+			srcPositions[idx] = getSourcePosFromMic(me, sEntry);
+			closedFlags[idx] = isClosedLoop(me.micId, sEntry);
 		}
 
 		var refFreqs = [500, 1000, 2000];
@@ -17563,6 +17659,11 @@ SF.acoustics = SF.acoustics || {};
 				if (i === j) {
 					rowDb[j] = 0;
 					rowDelay[j] = Number(((refDist / c) * 1000).toFixed(2));
+					continue;
+				}
+				if (closedFlags[i] || closedFlags[j]) {
+					rowDb[j] = -72;
+					rowDelay[j] = 0;
 					continue;
 				}
 				var d = Math.max(0.15, dist3(srcPos, targetMic.pos));
@@ -17916,6 +18017,7 @@ SF.acoustics = SF.acoustics || {};
 				if (!isPatchInputActive(nStripId)) continue;
 				var nStrip = hasStrips ? strips[nStripId] : null;
 				if (nStrip && nStrip.mute) continue;
+				if (isClosedLoop(nMic.micId, nStrip)) continue;
 				var nSendDb = computeEffectiveBusSendDb(nStrip, nbk);
 				if (!Number.isFinite(nSendDb) || nSendDb <= -58) continue;
 				var nEffGain = nSendDb + computeStripPreampLoopDb(nStrip, A.getMic(nMic.micId));
@@ -17972,6 +18074,8 @@ SF.acoustics = SF.acoustics || {};
 				var strip = hasStrips ? strips[stripId] : null;
 				// Qu-24 Mute Rule: muting an input strip kills LR, PRE-fader sends, AND POST-fader sends.
 				if (strip && strip.mute) continue;
+				// Closed-loop electrical inputs (line/DI/playback) have no acoustic pickup and cannot feed back.
+				if (isClosedLoop(mic.micId, strip)) continue;
 
 				var isPre = busKey === "LR" ? false : isSendPre(strip, busKey);
 				var sendDb = computeEffectiveBusSendDb(strip, busKey);
@@ -18308,6 +18412,26 @@ SF.acoustics = SF.acoustics || {};
 			var micSpec = A.getMic(m.micId);
 			var sId = m.stripId != null ? m.stripId : idx;
 			var s = strips[sId];
+			var isClosed = isClosedLoop(m.micId, s);
+			if (isClosed) {
+				return {
+					stripId: sId,
+					micId: m.micId,
+					pattern: micSpec.pattern,
+					name: (s && s.name) || micSpec.name,
+					closedLoop: true,
+					acousticPickup: false,
+					feedbackImmune: true,
+					proximityBoost80HzDb: 0,
+					maxBleedInDb: -72,
+					selfNoiseDbA: micSpec.selfNoiseDbA,
+					maxSplDb: micSpec.maxSplDb,
+					gbfDb: 48,
+					sensitivityDbvPa: null,
+					directivityQ: null,
+					wallReflectionSharePct: 0
+				};
+			}
 			var proxArr = A.micResponseDb(m.micId, { angleDeg: 0, distanceM: m.sourceDistM || 0.15, freqsHz: [80, 1000] });
 			var refArr = A.micResponseDb(m.micId, { angleDeg: 0, distanceM: 0.5, freqsHz: [80, 1000] });
 			var proxBoost80Db = Number((proxArr[0] - refArr[0]).toFixed(1));
@@ -18325,6 +18449,9 @@ SF.acoustics = SF.acoustics || {};
 				micId: m.micId,
 				pattern: micSpec.pattern,
 				name: (s && s.name) || micSpec.name,
+				closedLoop: false,
+				acousticPickup: true,
+				feedbackImmune: false,
 				proximityBoost80HzDb: proxBoost80Db,
 				maxBleedInDb: Number(maxBleedInto.toFixed(1)),
 				selfNoiseDbA: micSpec.selfNoiseDbA,
@@ -21248,20 +21375,33 @@ var WebAudioMixerEngine = (function () {
 		};
 	}
 
-	function getMicVoicing(scene, stripIdx) {
-		var A = SF.acoustics;
-		if (!A || typeof A.micResponseDb !== "function") return { lowDb: 0, midDb: 0, highDb: 0 };
-		var micEntry = null;
+	function findSceneMicEntry(scene, stripIdx) {
 		if (scene && Array.isArray(scene.mics)) {
 			for (var i = 0; i < scene.mics.length; i++) {
-				if (scene.mics[i] && scene.mics[i].stripId === stripIdx) {
-					micEntry = scene.mics[i];
-					break;
-				}
+				if (scene.mics[i] && scene.mics[i].stripId === stripIdx) return scene.mics[i];
 			}
-			if (!micEntry) micEntry = scene.mics[stripIdx];
+			return scene.mics[stripIdx] || null;
 		}
-		var micId = (micEntry && micEntry.micId) || "sm58";
+		return null;
+	}
+
+	function isStripClosedLoop(scene, stripIdx, strip) {
+		var A = SF.acoustics;
+		if (!A || typeof A.isClosedLoopInput !== "function") return false;
+		var micEntry = findSceneMicEntry(scene, stripIdx);
+		var micId = (micEntry && micEntry.micId) || (strip && strip.micId) || null;
+		return Boolean(A.isClosedLoopInput(micId, strip));
+	}
+
+	function getMicVoicing(scene, stripIdx, strip) {
+		var A = SF.acoustics;
+		if (!A || typeof A.micResponseDb !== "function") return { lowDb: 0, midDb: 0, highDb: 0 };
+		var micEntry = findSceneMicEntry(scene, stripIdx);
+		var resolvedMicId = (micEntry && micEntry.micId) || (strip && strip.micId) || null;
+		if (typeof A.isClosedLoopInput === "function" && A.isClosedLoopInput(resolvedMicId, strip)) {
+			return { lowDb: 0, midDb: 0, highDb: 0 };
+		}
+		var micId = resolvedMicId || "sm58";
 		var distM = (micEntry && typeof micEntry.sourceDistM === "number") ? micEntry.sourceDistM : 0.15;
 		var arr = A.micResponseDb(micId, { angleDeg: 0, distanceM: distM, freqsHz: [100, 1000, 4800] });
 		return fitThreeBandVoicing(arr, 0, 1, 2);
@@ -22161,7 +22301,7 @@ var WebAudioMixerEngine = (function () {
 			}
 
 			// Mic coloration model
-			applyThreeBandVoicingJs(cL, cR, getMicVoicing(scene, i), sr);
+			applyThreeBandVoicingJs(cL, cR, getMicVoicing(scene, i, s), sr);
 
 			// Preamp gain (head of strip chain, before polarity/HPF/PEQ/gate/comp/sends/PAFL)
 			var preampLin = computePreampGainLin(s);
@@ -22573,7 +22713,7 @@ var WebAudioMixerEngine = (function () {
 			var srcNode = ctx.createBufferSource();
 			srcNode.buffer = renderStripAudioBuffer(ctx, spec, s, i, durSec, seed + i * 37);
 
-			var mv = getMicVoicing(scene, i);
+			var mv = getMicVoicing(scene, i, s);
 			var mLo = ctx.createBiquadFilter(); mLo.type = "lowshelf"; mLo.frequency.value = 120; mLo.gain.value = mv.lowDb;
 			var mMd = ctx.createBiquadFilter(); mMd.type = "peaking"; mMd.frequency.value = 1000; mMd.Q.value = 0.9; mMd.gain.value = mv.midDb;
 			var mHi = ctx.createBiquadFilter(); mHi.type = "highshelf"; mHi.frequency.value = 4800; mHi.gain.value = mv.highDb;
@@ -22682,9 +22822,143 @@ var WebAudioMixerEngine = (function () {
 		};
 	}
 
+	SF.audio = SF.audio || {};
+	var _sharedCueCtx = null;
+
+	function getCueAudioContext(preferredCtx) {
+		if (preferredCtx && preferredCtx.state !== "closed" && typeof preferredCtx.createOscillator === "function" && typeof preferredCtx.createGain === "function") {
+			return preferredCtx;
+		}
+		if (SF.engine && SF.engine.ctx && SF.engine.ctx.state !== "closed" && typeof SF.engine.ctx.createOscillator === "function" && typeof SF.engine.ctx.createGain === "function") {
+			return SF.engine.ctx;
+		}
+		if (_sharedCueCtx && _sharedCueCtx.state !== "closed") {
+			return _sharedCueCtx;
+		}
+		var AC = (typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext))
+			|| (typeof globalThis !== "undefined" && (globalThis.AudioContext || globalThis.webkitAudioContext));
+		if (!AC) return null;
+		try {
+			_sharedCueCtx = new AC();
+			return _sharedCueCtx;
+		} catch {
+			return null;
+		}
+	}
+
+	function setAudioParamAt(param, val, t) {
+		if (!param) return;
+		if (typeof param.setValueAtTime === "function") param.setValueAtTime(val, t);
+		param.value = val;
+	}
+
+	function rampAudioParamTo(param, val, t) {
+		if (!param) return;
+		if (typeof param.exponentialRampToValueAtTime === "function") {
+			param.exponentialRampToValueAtTime(Math.max(0.0001, val), t);
+		} else if (typeof param.linearRampToValueAtTime === "function") {
+			param.linearRampToValueAtTime(val, t);
+		} else {
+			param.value = val;
+		}
+	}
+
+	function playCountdownCueInternal(preferredCtx, step, label, opts) {
+		var o = opts && typeof opts === "object" ? opts : {};
+		var rawStep = Number(step);
+		var sVal = Number.isFinite(rawStep) ? Math.max(0, Math.round(rawStep)) : 0;
+		var mode = sVal === 0 ? "go" : "tick";
+		var freqHz = sVal === 0 ? 1046.5 : (sVal === 1 ? 988 : (sVal === 2 ? 880 : (sVal === 3 ? 784 : 660)));
+		var played = false;
+
+		var ctx = getCueAudioContext(preferredCtx);
+		if (ctx && ctx.destination) {
+			try {
+				if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+					var rp = ctx.resume();
+					if (rp && typeof rp.catch === "function") rp.catch(function () {});
+				}
+				var now = (typeof ctx.currentTime === "number" && Number.isFinite(ctx.currentTime)) ? ctx.currentTime : 0;
+				var env = ctx.createGain();
+				env.connect(ctx.destination);
+
+				if (sVal > 0) {
+					var oscSin = ctx.createOscillator();
+					var oscTri = ctx.createOscillator();
+					var gSin = ctx.createGain();
+					var gTri = ctx.createGain();
+					oscSin.type = "sine";
+					oscTri.type = "triangle";
+					setAudioParamAt(oscSin.frequency, freqHz, now);
+					setAudioParamAt(oscTri.frequency, freqHz, now);
+					setAudioParamAt(gSin.gain, 0.7, now);
+					setAudioParamAt(gTri.gain, 0.3, now);
+					setAudioParamAt(env.gain, 0.0001, now);
+					if (typeof env.gain.linearRampToValueAtTime === "function") env.gain.linearRampToValueAtTime(0.2, now + 0.006);
+					else env.gain.value = 0.2;
+					rampAudioParamTo(env.gain, 0.0001, now + 0.095);
+					oscSin.connect(gSin);
+					oscTri.connect(gTri);
+					gSin.connect(env);
+					gTri.connect(env);
+					oscSin.start(now);
+					oscTri.start(now);
+					oscSin.stop(now + 0.11);
+					oscTri.stop(now + 0.11);
+				} else {
+					var oscRoot = ctx.createOscillator();
+					var oscFifth = ctx.createOscillator();
+					var gRoot = ctx.createGain();
+					var gFifth = ctx.createGain();
+					oscRoot.type = "sine";
+					oscFifth.type = "triangle";
+					setAudioParamAt(oscRoot.frequency, 1046.5, now);
+					setAudioParamAt(oscFifth.frequency, 1568, now);
+					setAudioParamAt(gRoot.gain, 0.6, now);
+					setAudioParamAt(gFifth.gain, 0.4, now);
+					setAudioParamAt(env.gain, 0.0001, now);
+					if (typeof env.gain.linearRampToValueAtTime === "function") env.gain.linearRampToValueAtTime(0.25, now + 0.006);
+					else env.gain.value = 0.25;
+					rampAudioParamTo(env.gain, 0.0001, now + 0.246);
+					oscRoot.connect(gRoot);
+					oscFifth.connect(gFifth);
+					gRoot.connect(env);
+					gFifth.connect(env);
+					oscRoot.start(now);
+					oscFifth.start(now);
+					oscRoot.stop(now + 0.26);
+					oscFifth.stop(now + 0.26);
+				}
+				played = true;
+			} catch {
+				played = false;
+			}
+		}
+
+		if (o.voiceEnabled === true && typeof speechSynthesis !== "undefined" && speechSynthesis && typeof speechSynthesis.speak === "function") {
+			try {
+				var Utter = typeof SpeechSynthesisUtterance === "function" ? SpeechSynthesisUtterance : null;
+				if (Utter) {
+					var cueText = sVal > 0 ? String(sVal) : ("Go! " + (label || ""));
+					var utter = new Utter(cueText.trim());
+					utter.rate = 1.15;
+					speechSynthesis.speak(utter);
+				}
+			} catch {}
+		}
+
+		return { played: played, step: sVal, freqHz: freqHz, mode: mode };
+	}
+
+	SF.audio.playCountdownCue = function (step, label, opts) {
+		return playCountdownCueInternal(null, step, label, opts);
+	};
+
 	SF.engineHelpers = {
 		isSendPre: isSendPre,
 		isSendAssigned: isSendAssigned,
+		isStripClosedLoop: isStripClosedLoop,
+		getMicVoicing: getMicVoicing,
 		computePreampDeltaDb: computePreampDeltaDb,
 		computePreampGainLin: computePreampGainLin,
 		computeStripGainLin: computeStripGainLin,
@@ -23225,9 +23499,10 @@ var WebAudioMixerEngine = (function () {
 		_applyTransducerFilters() {
 			if (!this.ctx) return;
 			var now = this.ctx.currentTime;
+			var lastStrips = (this._lastSnapshot && Array.isArray(this._lastSnapshot.strips)) ? this._lastSnapshot.strips : [];
 			for (var i = 0; i < this.chains.length; i++) {
 				var ch = this.chains[i];
-				var mv = getMicVoicing(this.scene, i);
+				var mv = getMicVoicing(this.scene, i, lastStrips[i]);
 				if (ch.micFilters && ch.micFilters.length === 3) {
 					ch.micFilters[0].gain.setTargetAtTime(mv.lowDb, now, 0.03);
 					ch.micFilters[1].gain.setTargetAtTime(mv.midDb, now, 0.03);
@@ -23351,8 +23626,15 @@ var WebAudioMixerEngine = (function () {
 				var s = strips[idx];
 				if (!s) continue;
 				var inputActive = isPatchInputActive(idx);
+				var closedLoop = isStripClosedLoop(this.scene, idx, s);
+				if (n.micFilters && n.micFilters.length === 3) {
+					var mvSync = getMicVoicing(this.scene, idx, s);
+					n.micFilters[0].gain.setTargetAtTime(mvSync.lowDb, now, 0.03);
+					n.micFilters[1].gain.setTargetAtTime(mvSync.midDb, now, 0.03);
+					n.micFilters[2].gain.setTargetAtTime(mvSync.highDb, now, 0.03);
+				}
 				if (n.roomPickupGain) {
-					var rpActive = this.enabled && this.roomSimEnabled && !roomMeta.isOutdoor && !anyPafl && !s.mute && inputActive;
+					var rpActive = this.enabled && this.roomSimEnabled && !roomMeta.isOutdoor && !anyPafl && !s.mute && inputActive && !closedLoop;
 					var rpLin = 0;
 					if (rpActive) {
 						var micQ = getMicDirectivityQForStrip(this.scene, idx);
@@ -23518,7 +23800,7 @@ var WebAudioMixerEngine = (function () {
 					var rpCh = this.chains[rpi];
 					var rpSt = rpStrips[rpi];
 					if (!rpCh || !rpCh.roomPickupGain) continue;
-					var rpActive = this.enabled && this.roomSimEnabled && !rpMeta.isOutdoor && !rpPafl && rpSt && !rpSt.mute && isPatchInputActive(rpi);
+					var rpActive = this.enabled && this.roomSimEnabled && !rpMeta.isOutdoor && !rpPafl && rpSt && !rpSt.mute && isPatchInputActive(rpi) && !isStripClosedLoop(this.scene, rpi, rpSt);
 					var rpVal = rpActive ? (0.0012 * (1 / Math.sqrt(Math.max(1, getMicDirectivityQForStrip(this.scene, rpi)))) * rpMeta.liveliness) : 0;
 					rpCh.roomPickupGain.gain.setTargetAtTime(rpVal, rpNow, 0.03);
 				}
@@ -23615,6 +23897,10 @@ var WebAudioMixerEngine = (function () {
 				levelDb: levelDb,
 				effectiveGainLin: enabled ? dbToLin(levelDb) : 0
 			};
+		}
+
+		playCountdownCue(step, label, opts) {
+			return playCountdownCueInternal(this.ctx, step, label, opts);
 		}
 
 		auditionSource(spec, opts) {
@@ -60237,6 +60523,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 		".sf-v3d-fp-gbf-badge{display:inline-flex;align-items:center;gap:3px;padding:1px 5px;border-radius:4px;font-size:8.5px;font-weight:700;border:1px solid #10B981;background:#0B261E;color:#A7F3D0;white-space:nowrap}",
 		".sf-v3d-fp-gbf-badge.is-warn{border-color:#F59E0B;background:#2C1F08;color:#FDE68A}",
 		".sf-v3d-fp-gbf-badge.is-ring{border-color:#F87171;background:#450A0A;color:#FEE2E2;animation:sfV3dRingPulse .9s ease-in-out infinite}",
+		".sf-v3d-fp-gbf-badge.is-closed-loop{border-color:#38BDF8;background:#082F49;color:#BAE6FD}",
 		".sf-v3d-fp-range{height:10px;accent-color:#38BDF8;cursor:pointer;min-width:0}",
 		".sf-v3d-fp-geq{display:flex;align-items:stretch;gap:1px;height:44px;padding:3px 2px;background:#04070D;border:1px solid #1C273B;border-radius:4px}",
 		".sf-v3d-fp-geq-col{flex:1 1 0;min-width:0;position:relative;display:flex;flex-direction:column;justify-content:center;cursor:pointer;border:none;background:transparent;padding:0}",
@@ -60246,6 +60533,28 @@ var SF = globalThis.SF = globalThis.SF || {};
 		"@keyframes sfV3dFbLine{0%,100%{opacity:1}50%{opacity:.28}}",
 		"@keyframes sfV3dRingPulse{0%,100%{box-shadow:0 0 0 0 rgba(248,113,113,0.7)}50%{box-shadow:0 0 0 2px rgba(248,113,113,0.18),0 0 8px rgba(239,68,68,0.65)}}",
 		"@keyframes sfV3dScreenPulse{0%{border-color:#22D3EE;box-shadow:0 0 0 2px rgba(34,211,238,0.6),inset 0 1px 12px rgba(0,0,0,0.7)}100%{border-color:#243249;box-shadow:inset 0 1px 12px rgba(0,0,0,0.7)}}",
+		"@keyframes sfV3dCountdownPop{0%{transform:scale(0.88);opacity:.72}100%{transform:scale(1);opacity:1}}",
+		".sf-v3d-tr-hud{position:absolute;top:10px;right:10px;z-index:25;display:flex;flex-direction:column;align-items:flex-end;gap:6px;max-width:calc(100% - 20px);pointer-events:none}",
+		".sf-v3d-fp-obj-popup{width:300px;max-width:100%;max-height:100%;min-height:0;overflow:hidden;background:rgba(10,14,22,0.88);backdrop-filter:blur(10px);border:1px solid rgba(56,189,248,0.38);border-radius:8px;padding:7px 9px;color:#E8EDF5;box-shadow:0 10px 26px rgba(0,0,0,0.55);pointer-events:auto;display:flex;flex-direction:column;gap:6px;font-family:ui-sans-serif,system-ui,-apple-system,sans-serif}",
+		".sf-v3d-fp-obj-popup.phase-soundcheck{border-color:rgba(245,158,11,0.58)}",
+		".sf-v3d-fp-obj-popup.phase-doors{border-color:rgba(251,191,36,0.52)}",
+		".sf-v3d-fp-obj-popup.phase-show{border-color:rgba(16,185,129,0.52)}",
+		".sf-v3d-fp-obj-popup.phase-outro{border-color:rgba(167,139,250,0.52)}",
+		".sf-v3d-fp-obj-body{display:flex;flex-direction:column;gap:5px;flex:1 1 auto;min-height:0;overflow-y:auto;padding-right:1px}",
+		".sf-v3d-fp-obj-body>*{flex-shrink:0}",
+		".sf-v3d-fp-obj-narrator{background:rgba(15,34,56,0.86);border:1px solid rgba(56,189,248,0.42);border-left:3px solid #38BDF8;border-radius:5px;padding:5px 7px;font-size:10.5px;line-height:1.32;color:#E0F2FE}",
+		".sf-v3d-fp-obj-prep{background:rgba(46,33,9,0.74);border:1px solid rgba(245,158,11,0.48);border-radius:5px;padding:4px 6px;display:flex;flex-direction:column;gap:3px;font-size:9.5px;line-height:1.25;color:#FEF3C7}",
+		".sf-v3d-fp-obj-prep-chip{display:flex;align-items:center;gap:4px;padding:2px 5px;border-radius:4px;background:rgba(12,16,24,0.72);border:1px solid rgba(245,158,11,0.3);color:#FDE68A;font-size:9px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}",
+		".sf-v3d-fp-obj-row{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:3px 6px;border-radius:4px;background:rgba(13,18,28,0.86);border:1px solid #1E293B;font-size:9.5px;line-height:1.25;color:#CBD5E1}",
+		".sf-v3d-fp-obj-row.is-done{background:rgba(13,38,29,0.84);border-color:rgba(16,185,129,0.48);color:#A7F3D0}",
+		".sf-v3d-fp-xp-pill{display:inline-flex;align-items:center;padding:1.5px 6px;border-radius:999px;font-size:9px;font-weight:700;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;border:1px solid rgba(139,92,246,0.52);background:rgba(139,92,246,0.18);color:#DDD6FE;white-space:nowrap}",
+		".sf-v3d-countdown-backdrop{position:absolute;inset:0;z-index:35;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(5,8,14,0.62);backdrop-filter:blur(4px);pointer-events:auto}",
+		".sf-v3d-countdown-card{width:min(420px,calc(100% - 24px));background:rgba(10,14,22,0.95);border:2px solid #F59E0B;border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;box-shadow:0 0 0 4px rgba(245,158,11,0.18),0 18px 44px rgba(0,0,0,0.75);color:#E8EDF5}",
+		".sf-v3d-countdown-card.is-go{border-color:#10B981;box-shadow:0 0 0 4px rgba(16,185,129,0.24),0 18px 44px rgba(0,0,0,0.75)}",
+		".sf-v3d-countdown-ring{width:84px;height:84px;border-radius:999px;display:flex;align-items:center;justify-content:center;border:3px solid #F59E0B;background:radial-gradient(circle,rgba(245,158,11,0.26),rgba(10,14,22,0.96));box-shadow:0 0 24px rgba(245,158,11,0.45);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:40px;font-weight:900;color:#FEF3C7;line-height:1}",
+		".sf-v3d-countdown-ring.is-go{border-color:#10B981;background:radial-gradient(circle,rgba(16,185,129,0.34),rgba(10,14,22,0.96));box-shadow:0 0 28px rgba(16,185,129,0.62);font-size:30px;color:#A7F3D0}",
+		".sf-v3d-countdown-num-anim{animation:sfV3dCountdownPop .25s ease-out}",
+		".sf-v3d-countdown-prep{width:100%;background:rgba(15,34,56,0.86);border:1px solid rgba(56,189,248,0.45);border-radius:8px;padding:8px 10px;text-align:left;font-size:11px;line-height:1.35;color:#E0F2FE}",
 		".sf-v3d-fullscreen{position:fixed!important;inset:0!important;z-index:9999!important;width:100vw!important;height:100vh!important;max-width:none!important;margin:0!important;border-radius:0!important;overflow-y:auto!important;background:#0B0E14!important;padding:12px!important;display:flex!important;flex-direction:column!important}",
 		".sf-v3d-softkey-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:4px 6px;border-radius:5px;background:rgba(9,11,16,0.9);border:1px solid #222B3C}",
 		".sf-v3d-softkey-btn{display:inline-flex;align-items:center;gap:3px;padding:3px 7px;border-radius:4px;border:1px solid #2A3448;background:#141924;color:#CBD5E1;font-size:10px;font-weight:600;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;cursor:pointer;transition:border-color .15s,background .15s,color .15s}",
@@ -61020,6 +61329,8 @@ var Venue3D = ({
 	const [fpHwGlowKey, setFpHwGlowKey] = import_react.useState(null);
 	const [fpDragging, setFpDragging] = import_react.useState(null);
 	const [localSelectedCh, setLocalSelectedCh] = import_react.useState(0);
+	const [fpObjMinimized, setFpObjMinimized] = import_react.useState(false);
+	const [busCountdown, setBusCountdown] = import_react.useState(null);
 	const fpBankRef = import_react.useRef(fpBank);
 	const fpPulseTimerRef = import_react.useRef(null);
 	const fpGlowTimerRef = import_react.useRef(null);
@@ -61116,6 +61427,8 @@ var Venue3D = ({
 		let unsubAmb = () => {};
 		let unsubScenario = () => {};
 		let unsubSoftkey = () => {};
+		let unsubRpg = () => {};
+		let unsubCountdown = () => {};
 		const getRunnerSafe = () => (SF.show && typeof SF.show.getRunner === "function") ? SF.show.getRunner() : null;
 		const r = getRunnerSafe();
 		if (r && typeof r.getState === "function") {
@@ -61131,6 +61444,9 @@ var Venue3D = ({
 		if (r && typeof r.subscribe === "function") {
 			unsubRunner = r.subscribe((next) => {
 				setShowState(next || null);
+				if (next && next.phaseCountdown) {
+					setBusCountdown(null);
+				}
 				if (next && next.templateId && next.templateId !== lastSyncedTplRef.current) {
 					lastSyncedTplRef.current = next.templateId;
 					setSelectedTemplateId(next.templateId);
@@ -61162,6 +61478,23 @@ var Venue3D = ({
 					try { setShowState(cur.getState() || null); } catch {}
 				}
 			});
+			unsubRpg = SF.bus.on("show:rpg", () => {
+				const cur = getRunnerSafe();
+				if (cur && typeof cur.getState === "function") {
+					try { setShowState(cur.getState() || null); } catch {}
+				}
+			});
+			unsubCountdown = SF.bus.on("show:countdown", (payload) => {
+				if (payload && typeof payload === "object") {
+					setBusCountdown(payload);
+				} else {
+					setBusCountdown(null);
+				}
+				const cur = getRunnerSafe();
+				if (cur && typeof cur.getState === "function") {
+					try { setShowState(cur.getState() || null); } catch {}
+				}
+			});
 		}
 		return () => {
 			try { unsubRunner(); } catch {}
@@ -61169,6 +61502,8 @@ var Venue3D = ({
 			try { unsubAmb(); } catch {}
 			try { unsubScenario(); } catch {}
 			try { unsubSoftkey(); } catch {}
+			try { unsubRpg(); } catch {}
+			try { unsubCountdown(); } catch {}
 		};
 	}, []);
 
@@ -62739,6 +63074,16 @@ var Venue3D = ({
 	const handleShowPause = () => {
 		if (runnerRefObj && typeof runnerRefObj.togglePause === "function") runnerRefObj.togglePause();
 	};
+	const handleShowAdvancePhase = () => {
+		if (runnerRefObj && typeof runnerRefObj.advancePhase === "function") runnerRefObj.advancePhase();
+		else if (runnerRefObj && typeof runnerRefObj.go === "function") runnerRefObj.go();
+	};
+	const handleSkipCountdown = () => {
+		if (runnerRefObj && typeof runnerRefObj.skipCountdown === "function") runnerRefObj.skipCountdown();
+	};
+	const handleCancelCountdown = () => {
+		if (runnerRefObj && typeof runnerRefObj.cancelCountdown === "function") runnerRefObj.cancelCountdown();
+	};
 	const handleReadNextMic = () => {
 		if (runnerRefObj && typeof runnerRefObj.readNextMic === "function") runnerRefObj.readNextMic();
 	};
@@ -62833,17 +63178,24 @@ var Venue3D = ({
 		: effFeedbackHz;
 	const fpWorstMicId = typeof effMetrics.worstMicStripId === "number" ? effMetrics.worstMicStripId : null;
 	const fpSelMicEntry = v3dFindMicEntry(activeScene.mics, fpSelectedCh);
+	const fpSelMicId = (fpSelMicEntry && fpSelMicEntry.micId) || (fpSelStrip && fpSelStrip.micId) || null;
 	const fpSelMicMeta = fpSelMicEntry ? v3dGetMicMeta(fpSelMicEntry.micId) : null;
-	const fpSelMicShort = v3dShortMicName(fpSelMicMeta) || (fpSelMicEntry && fpSelMicEntry.micId ? String(fpSelMicEntry.micId).toUpperCase() : "");
+	const fpSelMicShort = v3dShortMicName(fpSelMicMeta) || (fpSelMicId ? String(fpSelMicId).toUpperCase() : "");
 	const fpSelPerMic = Array.isArray(effMetrics.perMic)
 		? (effMetrics.perMic.find((m) => m && m.stripId === fpSelectedCh) || null)
 		: null;
+	const fpSelPerMicByIdx = (effMetrics && effMetrics.perMic && effMetrics.perMic[fpSelectedCh]) ? effMetrics.perMic[fpSelectedCh] : null;
+	const isFpSelClosedLoop = !isBusTarget && Boolean(
+		(SF.acoustics && typeof SF.acoustics.isClosedLoopInput === "function" && SF.acoustics.isClosedLoopInput(fpSelMicId, fpSelStrip))
+		|| (fpSelPerMic && fpSelPerMic.closedLoop === true)
+		|| (fpSelPerMicByIdx && fpSelPerMicByIdx.closedLoop === true && (fpSelPerMicByIdx.stripId == null || fpSelPerMicByIdx.stripId === fpSelectedCh))
+	);
 	const fpSelMicGbf = (!isBusTarget && fpSelPerMic && typeof fpSelPerMic.gbfDb === "number" && Number.isFinite(fpSelPerMic.gbfDb) && fpSelPerMic.gbfDb < 47)
 		? fpSelPerMic.gbfDb
 		: globalGbfDb;
 	const fpBadgeGbf = isBusTarget ? globalGbfDb : fpSelMicGbf;
-	const fpIsRinging = fpBadgeGbf <= 0 || (Boolean(effMetrics.ringAlert) && fpBadgeGbf < 3);
-	const fpIsGbfWarn = !fpIsRinging && fpBadgeGbf < 6;
+	const fpIsRinging = !isFpSelClosedLoop && (fpBadgeGbf <= 0 || (Boolean(effMetrics.ringAlert) && fpBadgeGbf < 3));
+	const fpIsGbfWarn = !isFpSelClosedLoop && !fpIsRinging && fpBadgeGbf < 6;
 	const fpSelSensMvPa = (fpSelMicMeta && typeof fpSelMicMeta.sensitivityMvPa === "number") ? fpSelMicMeta.sensitivityMvPa : null;
 	const fpSelSensDbvPa = (fpSelPerMic && typeof fpSelPerMic.sensitivityDbvPa === "number" && Number.isFinite(fpSelPerMic.sensitivityDbvPa))
 		? fpSelPerMic.sensitivityDbvPa
@@ -62962,8 +63314,27 @@ var Venue3D = ({
 	const activePeqBandIdx = v3dClamp(fpSelectedPeqBand, 0, peqBandsSafe.length - 1);
 	const activePeqBand = peqBandsSafe[activePeqBandIdx] || peqBandsSafe[0];
 	const fpPeqLabels = ["LF", "LM", "HM", "HF"];
-	const fpShowFbMarker = globalGbfDb < 6 && Number.isFinite(fpWorstFbHz);
+	const fpShowFbMarker = !isFpSelClosedLoop && globalGbfDb < 6 && Number.isFinite(fpWorstFbHz);
 	const fpFbMarkerX = v3dFreqToSvgX(fpWorstFbHz, peqSvgW);
+	const rpgState = (showState && showState.rpg) || {};
+	const rpgObjs = Array.isArray(rpgState.objectives) ? rpgState.objectives : [];
+	const rpgDoneCount = rpgObjs.filter((o) => o && o.done).length;
+	const rpgLevel = rpgState.level || 1;
+	const rpgXp = rpgState.xpEarned || 0;
+	const rpgPhaseLabel = (rpgState.phaseLabel && String(rpgState.phaseLabel).trim())
+		|| (showPhase === "idle" ? "STANDBY" : phaseMeta.label);
+	const fpNarratorText = showStatus === "idle"
+		? "Standby — Press GO or SK1 to begin. Faders stay under your manual control."
+		: (rpgState.narratorLine || "Monitor levels and watch the phase cues. Faders stay under your manual control.");
+	const fpNextPrepSummary = typeof rpgState.nextPrepSummary === "string" ? rpgState.nextPrepSummary.trim() : "";
+	const fpNextPrepSteps = Array.isArray(rpgState.nextPrepSteps) ? rpgState.nextPrepSteps : [];
+	const fpManualMixMode = (showState && typeof showState.manualMixMode === "boolean") ? showState.manualMixMode : true;
+	const rawPhaseCd = (showState && showState.phaseCountdown) || busCountdown || null;
+	const phaseCd = (rawPhaseCd && (rawPhaseCd.active || rawPhaseCd.isGo)) ? rawPhaseCd : null;
+	const phaseCdIsGo = Boolean(phaseCd && (phaseCd.isGo || Number(phaseCd.secondsLeft) <= 0));
+	const phaseCdFromLabel = phaseCd ? v3dGetPhaseMeta(phaseCd.fromPhase || showPhase).label : "";
+	const phaseCdToLabel = phaseCd ? (phaseCd.toPhaseLabel || v3dGetPhaseMeta(phaseCd.toPhase).label) : "";
+	const phaseCdSteps = (phaseCd && Array.isArray(phaseCd.prepSteps)) ? phaseCd.prepSteps : [];
 
 	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 		className: "grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch",
@@ -63054,7 +63425,8 @@ var Venue3D = ({
 						]
 					}),
 					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: `relative ${isFullscreen ? "flex-1 min-h-[460px]" : (isFirstPerson && fpExpanded ? "h-[580px]" : "h-[430px]")} bg-[#0B0E14] border border-[#222938] rounded overflow-hidden`,
+						className: `relative ${isFullscreen ? "flex-1" : ""} bg-[#0B0E14] border border-[#222938] rounded overflow-hidden`,
+						style: isFullscreen ? { minHeight: 460 } : { height: isFirstPerson && fpExpanded ? 580 : 430 },
 						children: [
 							/* @__PURE__ */ import_jsx_runtime.jsx("div", { ref: mountRef, "data-testid": "venue-3d-mount", className: "w-full h-full" }),
 							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -63074,10 +63446,19 @@ var Venue3D = ({
 								]
 							}),
 							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "absolute top-2.5 right-2.5 flex flex-col items-end gap-1.5 pointer-events-none",
+								className: "sf-v3d-tr-hud",
+								style: isFirstPerson
+									? {
+										maxHeight: fpExpanded ? "calc(100% - 288px)" : "calc(100% - 68px)",
+										display: "flex",
+										flexDirection: "column",
+										overflow: "hidden"
+									}
+									: void 0,
 								children: [
 									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 										className: "flex items-center gap-1.5",
+										style: { flexShrink: 0 },
 										children: [
 											/* @__PURE__ */ import_jsx_runtime.jsx("span", {
 												className: `sf-v3d-phase ${phaseMeta.cls}`,
@@ -63086,6 +63467,140 @@ var Venue3D = ({
 											(showStatus === "running" || showStatus === "paused" || showPhase === "soundcheck") && /* @__PURE__ */ import_jsx_runtime.jsx("span", {
 												className: "sf-v3d-chip tabular-nums",
 												children: v3dFormatCountdown(countdownVal)
+											})
+										]
+									}),
+									isFirstPerson && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										"data-testid": "venue-fp-objectives-popup",
+										className: `sf-v3d-fp-obj-popup phase-${showPhase}`,
+										children: [
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex items-center justify-between gap-1.5",
+												style: { flexShrink: 0 },
+												children: [
+													/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "flex items-center gap-1 min-w-0 flex-wrap",
+														children: [
+															/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																className: `sf-v3d-phase ${phaseMeta.cls}`,
+																style: { fontSize: "8.5px", padding: "1.5px 5px" },
+																children: rpgPhaseLabel
+															}),
+															/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																className: "sf-v3d-fp-xp-pill tabular-nums",
+																children: ["LV ", rpgLevel, " · ", rpgXp, " XP"]
+															})
+														]
+													}),
+													/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+														type: "button",
+														"data-testid": "venue-fp-objectives-toggle",
+														onClick: () => setFpObjMinimized((v) => !v),
+														className: "sf-v3d-btn",
+														style: { padding: "1.5px 6px", fontSize: "8.5px" },
+														title: fpObjMinimized ? "Expand objectives & narrator" : "Minimize objectives & narrator",
+														children: fpObjMinimized ? "Expand" : "Minimize"
+													})
+												]
+											}),
+											!fpObjMinimized && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "sf-v3d-fp-obj-body",
+												style: isFullscreen ? { maxHeight: "350px" } : void 0,
+												children: [
+													/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														"data-testid": "venue-fp-narrator-line",
+														className: "sf-v3d-fp-obj-narrator",
+														children: [
+															/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																className: "text-[8.5px] font-bold uppercase tracking-wider text-[#7DD3FC] mr-1.5",
+																children: "Narrator:"
+															}),
+															fpNarratorText
+														]
+													}),
+													(fpNextPrepSteps.length > 0 || fpNextPrepSummary) && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "sf-v3d-fp-obj-prep",
+														children: [
+															/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																className: "flex items-center justify-between gap-1",
+																children: [
+																	/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																		className: "px-1.5 py-0.5 rounded bg-[#2E2109] border border-[#F59E0B] text-[#FDE68A] text-[8px] font-bold uppercase tracking-wide",
+																		children: fpManualMixMode ? "Manual Faders" : "Cue Prep"
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																		className: "text-[8.5px] text-[#FDE68A]/85 font-semibold",
+																		children: "Your Next Move"
+																	})
+																]
+															}),
+															fpNextPrepSummary && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																className: "text-[9.5px] text-[#FEF3C7]",
+																children: fpNextPrepSummary
+															}),
+															fpNextPrepSteps.slice(0, 4).map((st, si) => /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																className: "sf-v3d-fp-obj-prep-chip",
+																children: (st && st.text) ? st.text : String(st || "")
+															}, si))
+														]
+													}),
+													rpgObjs.length > 0 && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "flex flex-col gap-1",
+														children: [
+															/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																className: "flex items-center justify-between text-[8.5px] font-bold uppercase tracking-wider text-[#94A3B8]",
+																children: [
+																	/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Objectives" }),
+																	/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: "tabular-nums text-[#7DD3FC]", children: [rpgDoneCount, " / ", rpgObjs.length] })
+																]
+															}),
+															rpgObjs.map((obj, oi) => /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																className: `sf-v3d-fp-obj-row ${obj && obj.done ? "is-done" : ""}`,
+																children: [
+																	/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																		className: "flex items-center gap-1.5 min-w-0",
+																		children: [
+																			/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																				className: obj && obj.done ? "text-[#10B981] font-bold shrink-0" : "text-[#64748B] shrink-0",
+																				children: obj && obj.done ? "✓" : "○"
+																			}),
+																			/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																				className: "truncate",
+																				title: (obj && obj.text) || "",
+																				children: (obj && obj.text) || ""
+																			})
+																		]
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																		className: "font-mono text-[8.5px] text-[#A7F3D0] shrink-0",
+																		children: ["+", (obj && obj.xp) || 0, " XP"]
+																	})
+																]
+															}, (obj && obj.id) || oi))
+														]
+													}),
+													/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "flex items-center gap-1.5 pt-0.5 border-t border-[#1C273B]",
+														children: [
+															/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																type: "button",
+																disabled: !runnerRefObj,
+																onClick: handleShowGo,
+																className: "sf-v3d-btn is-green flex-1",
+																style: { padding: "2.5px 6px", fontSize: "9px" },
+																children: "GO"
+															}),
+															/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																type: "button",
+																disabled: !runnerRefObj,
+																onClick: handleShowAdvancePhase,
+																className: "sf-v3d-btn is-amber flex-1",
+																style: { padding: "2.5px 6px", fontSize: "9px" },
+																children: "Next Phase"
+															})
+														]
+													})
+												]
 											})
 										]
 									}),
@@ -63099,7 +63614,7 @@ var Venue3D = ({
 										return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 											"data-testid": "venue-scenario-alert",
 											className: "sf-v3d-scenario-alert",
-											style: { flexDirection: "column", alignItems: "flex-end", gap: "3px", maxWidth: "300px" },
+											style: { flexDirection: "column", alignItems: "flex-end", gap: "3px", maxWidth: "300px", flexShrink: 0 },
 											title: scDesc || scTitle,
 											children: [
 												/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -63215,7 +63730,18 @@ var Venue3D = ({
 															const meterPct = v3dClamp(((meterDb + 54) / 54) * 100, 2, 100);
 															const meterColor = meterDb > -6 ? "#E53935" : meterDb > -18 ? "#F59E0B" : "#10B981";
 															const isClipLed = meterDb >= -1 || (typeof st.gain === "number" && st.gain >= 50 && !st.pad);
-															const isFbkLed = fpWorstMicId === ch && globalGbfDb < 4;
+															const stripMicEntry = v3dFindMicEntry(activeScene.mics, ch);
+															const stripMicId = (stripMicEntry && stripMicEntry.micId) || st.micId || null;
+															const stripPerMic = Array.isArray(effMetrics.perMic)
+																? (effMetrics.perMic.find((m) => m && m.stripId === ch) || null)
+																: null;
+															const stripPerMicByIdx = (effMetrics && effMetrics.perMic && effMetrics.perMic[ch]) ? effMetrics.perMic[ch] : null;
+															const isStripClosedLoop = Boolean(
+																(SF.acoustics && typeof SF.acoustics.isClosedLoopInput === "function" && SF.acoustics.isClosedLoopInput(stripMicId, st))
+																|| (stripPerMic && stripPerMic.closedLoop === true)
+																|| (stripPerMicByIdx && stripPerMicByIdx.closedLoop === true && (stripPerMicByIdx.stripId == null || stripPerMicByIdx.stripId === ch))
+															);
+															const isFbkLed = !isStripClosedLoop && fpWorstMicId === ch && globalGbfDb < 4;
 															const isSel = !isBusTarget && ch === fpSelectedCh;
 															const isScen = scenarioHighlight.offendingChs.has(ch);
 															const isHwMoving = fpHwGlowKey === dragKey;
@@ -63248,7 +63774,7 @@ var Venue3D = ({
 																					}),
 																					/* @__PURE__ */ import_jsx_runtime.jsx("span", {
 																						className: `sf-v3d-fp-led ${isFbkLed ? "is-fbk" : ""}`,
-																						title: "FBK"
+																						title: isStripClosedLoop ? "Closed-Loop Line/DI (No Feedback)" : "FBK"
 																					})
 																				]
 																			})
@@ -63461,10 +63987,12 @@ var Venue3D = ({
 															}),
 															/* @__PURE__ */ import_jsx_runtime.jsx("span", {
 																"data-testid": "venue-fp-gbf-badge",
-																className: `sf-v3d-fp-gbf-badge ${fpIsRinging ? "is-ring" : (fpIsGbfWarn ? "is-warn" : "")}`,
-																children: fpIsRinging
-																	? `RING ${v3dFmtHz(fpWorstFbHz)}`
-																	: `GBF ${fpBadgeGbf >= 0 ? "+" : ""}${fpBadgeGbf.toFixed(1)} dB${wallSharePct != null ? ` · Walls ${wallSharePct}%` : ""}`
+																className: `sf-v3d-fp-gbf-badge ${isFpSelClosedLoop ? "is-closed-loop" : (fpIsRinging ? "is-ring" : (fpIsGbfWarn ? "is-warn" : ""))}`,
+																children: isFpSelClosedLoop
+																	? "LINE / DI · NO FEEDBACK"
+																	: (fpIsRinging
+																		? `RING ${v3dFmtHz(fpWorstFbHz)}`
+																		: `GBF ${fpBadgeGbf >= 0 ? "+" : ""}${fpBadgeGbf.toFixed(1)} dB${wallSharePct != null ? ` · Walls ${wallSharePct}%` : ""}`)
 															})
 														]
 													}),
@@ -63798,13 +64326,11 @@ var Venue3D = ({
 																				})
 																			]
 																		}),
-																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-																			className: "text-[8px] text-[#94A3B8] tabular-nums",
-																			children: [
-																				"Mic Sens: ",
-																				fpSelSensMvPa != null ? `${fpSelSensMvPa} mV/Pa` : "—",
-																				fpSelSensDbvPa != null ? ` (${fpSelSensDbvPa} dBV/Pa)` : ""
-																			]
+																		/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																			className: isFpSelClosedLoop ? "text-[8px] text-[#7DD3FC] font-semibold" : "text-[8px] text-[#94A3B8] tabular-nums",
+																			children: isFpSelClosedLoop
+																				? "Closed-Loop Line/DI — Immune to Acoustic Feedback"
+																				: `Mic Sens: ${fpSelSensMvPa != null ? `${fpSelSensMvPa} mV/Pa` : "—"}${fpSelSensDbvPa != null ? ` (${fpSelSensDbvPa} dBV/Pa)` : ""}`
 																		})
 																	]
 																}),
@@ -64050,6 +64576,65 @@ var Venue3D = ({
 										]
 									})
 								]
+							}),
+							phaseCd && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								"data-testid": "venue-phase-countdown",
+								className: "sf-v3d-countdown-backdrop",
+								style: isFirstPerson && fpExpanded ? { padding: "10px 16px 274px" } : void 0,
+								children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: `sf-v3d-countdown-card ${phaseCdIsGo ? "is-go" : ""}`,
+									style: isFirstPerson && fpExpanded ? { maxHeight: "100%", overflowY: "auto" } : void 0,
+									children: [
+										/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "text-[11px] font-bold uppercase tracking-widest text-[#FDE68A]",
+											children: [phaseCdFromLabel, " → ", phaseCdToLabel]
+										}),
+										/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+											"data-testid": "venue-countdown-number",
+											className: `sf-v3d-countdown-ring sf-v3d-countdown-num-anim ${phaseCdIsGo ? "is-go" : ""}`,
+											children: phaseCdIsGo ? "GO!" : String(Math.max(1, Math.ceil(Number(phaseCd.secondsLeft) || 1)))
+										}, phaseCdIsGo ? "go" : String(Math.max(1, Math.ceil(Number(phaseCd.secondsLeft) || 1)))),
+										(phaseCd.narratorPrep || phaseCd.prepSummary || phaseCdSteps.length > 0) && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											"data-testid": "venue-countdown-prep",
+											className: "sf-v3d-countdown-prep flex flex-col gap-1.5",
+											children: [
+												/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+													className: "font-medium",
+													children: phaseCd.narratorPrep || phaseCd.prepSummary || ""
+												}),
+												phaseCdSteps.length > 0 && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+													className: "flex flex-wrap gap-1",
+													children: phaseCdSteps.slice(0, 6).map((st, si) => /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+														className: "sf-v3d-fp-obj-prep-chip",
+														children: (st && st.text) ? st.text : String(st || "")
+													}, si))
+												})
+											]
+										}),
+										/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "flex items-center justify-center gap-2 w-full",
+											children: [
+												/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+													type: "button",
+													"data-testid": "venue-countdown-skip",
+													onClick: handleSkipCountdown,
+													className: "sf-v3d-btn is-green flex-1",
+													style: { padding: "6px 12px", fontSize: "11px" },
+													children: "GO Now"
+												}),
+												/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+													type: "button",
+													"data-testid": "venue-countdown-cancel",
+													disabled: phaseCdIsGo,
+													onClick: handleCancelCountdown,
+													className: "sf-v3d-btn flex-1",
+													style: { padding: "6px 12px", fontSize: "11px" },
+													children: "Cancel"
+												})
+											]
+										})
+									]
+								})
 							})
 						]
 					}),
@@ -78552,7 +79137,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 		shure_tl48: "c414_omni",
 		shure_tl45: "c414_omni",
 		shure_mx412d: "sm58",
-		shure_mx418d: "beta58a"
+		shure_mx418d: "beta58a",
+		direct_line: "pzm_boundary",
+		di_box: "pzm_boundary",
+		playback_stereo: "pzm_boundary"
 	};
 
 	var CATEGORY_COLORS = {
@@ -79123,10 +79711,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 				},
 				{
 					ch: 9, name: "WalkIn", cat: "inst", color: CATEGORY_COLORS.inst,
-					sourceId: "warm_pad_amaj7", micId: "pzm_boundary",
+					sourceId: "warm_pad_amaj7", micId: "playback_stereo", inputType: "line", closedLoop: true,
 					gain: 14, phantom: false, pad: false, hpf: true, hpfHz: 40, pan: 0, lrAssign: true,
 					fader: -12, mute: false, stagePos: { x: 6.5, y: 1.0, z: -12.5 },
-					roleNote: "House walk-in & walk-out music bed",
+					roleNote: "House walk-in & walk-out music bed (closed-loop line)",
 					sends: {
 						M2: { db: -18, pre: true, assigned: true },
 						GRP2: { db: 0, pre: false, assigned: true },
@@ -79136,10 +79724,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 				},
 				{
 					ch: 10, name: "Laptop", cat: "fx", color: CATEGORY_COLORS.fx,
-					sourceId: "keys_epiano", micId: "pzm_boundary",
+					sourceId: "keys_epiano", micId: "direct_line", inputType: "line", closedLoop: true,
 					gain: 12, phantom: false, pad: true, hpf: true, hpfHz: 40, pan: 0, lrAssign: true,
 					fader: -60, mute: true, stagePos: { x: 6.5, y: 1.0, z: -11.5 },
-					roleNote: "Keynote laptop / video roll-in DI",
+					roleNote: "Keynote laptop / video roll-in DI (closed-loop line)",
 					sends: {
 						M1: { db: -14, pre: true, assigned: true },
 						M2: { db: -14, pre: true, assigned: true },
@@ -79150,10 +79738,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 				},
 				{
 					ch: 11, name: "Sting", cat: "fx", color: CATEGORY_COLORS.fx,
-					sourceId: "brass_stab", micId: "pzm_boundary",
+					sourceId: "brass_stab", micId: "playback_stereo", inputType: "line", closedLoop: true,
 					gain: 16, phantom: false, pad: true, hpf: true, hpfHz: 60, pan: 0, lrAssign: true,
 					fader: -60, mute: true, stagePos: { x: 6.5, y: 1.0, z: -10.5 },
-					roleNote: "Awards playback sting / fanfare",
+					roleNote: "Awards playback sting / fanfare (closed-loop line)",
 					sends: {
 						M1: { db: -16, pre: true, assigned: true },
 						GRP2: { db: 0, pre: false, assigned: true },
@@ -79768,10 +80356,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 				},
 				{
 					ch: 7, name: "Bass DI", cat: "bass", color: CATEGORY_COLORS.bass,
-					sourceId: "bass_fingered", micId: "sm7b",
+					sourceId: "bass_fingered", micId: "di_box", inputType: "di", closedLoop: true,
 					gain: 24, phantom: false, pad: false, hpf: true, hpfHz: 40, pan: 0, lrAssign: true,
 					fader: -60, mute: true, stagePos: { x: -2.2, y: 1.1, z: -6.0 },
-					roleNote: "Electric bass DI + amp blend",
+					roleNote: "Electric bass DI (closed-loop)",
 					sends: {
 						M2: { db: -10, pre: true, assigned: true },
 						M3: { db: -14, pre: true, assigned: true },
@@ -79814,10 +80402,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 				},
 				{
 					ch: 10, name: "Keys", cat: "inst", color: CATEGORY_COLORS.inst,
-					sourceId: "keys_epiano", micId: "c414_cardioid",
+					sourceId: "keys_epiano", micId: "di_box", inputType: "di", closedLoop: true,
 					gain: 18, phantom: false, pad: true, hpf: true, hpfHz: 65, pan: 0.35, lrAssign: true,
 					fader: -60, mute: true, stagePos: { x: 3.1, y: 1.1, z: -5.5 },
-					roleNote: "Stage keys EP/piano DI",
+					roleNote: "Stage keys EP/piano DI (closed-loop)",
 					sends: {
 						M1: { db: -14, pre: true, assigned: true },
 						M4: { db: -4, pre: true, assigned: true },
@@ -79829,10 +80417,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 				},
 				{
 					ch: 11, name: "Pad/Str", cat: "inst", color: CATEGORY_COLORS.inst,
-					sourceId: "string_section", micId: "c414_omni",
+					sourceId: "string_section", micId: "direct_line", inputType: "line", closedLoop: true,
 					gain: 18, phantom: false, pad: true, hpf: true, hpfHz: 80, pan: 0.15, lrAssign: true,
 					fader: -60, mute: true, stagePos: { x: 3.6, y: 1.1, z: -5.9 },
-					roleNote: "Synth pad & string swells",
+					roleNote: "Synth pad & string swells (closed-loop line)",
 					sends: {
 						M4: { db: -8, pre: true, assigned: true },
 						M5_6: { db: -16, pre: true, assigned: true },
@@ -79893,10 +80481,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 				},
 				{
 					ch: 15, name: "BreakMus", cat: "fx", color: CATEGORY_COLORS.fx,
-					sourceId: "warm_pad_amaj7", micId: "pzm_boundary",
+					sourceId: "warm_pad_amaj7", micId: "playback_stereo", inputType: "line", closedLoop: true,
 					gain: 14, phantom: false, pad: false, hpf: true, hpfHz: 40, pan: 0, lrAssign: true,
 					fader: -10, mute: false, stagePos: { x: 5.0, y: 1.0, z: -6.0 },
-					roleNote: "House break music playback",
+					roleNote: "House break music playback (closed-loop line)",
 					sends: {
 						MTX2: { db: -14, pre: false, assigned: true }
 					}
@@ -80502,10 +81090,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 				},
 				{
 					ch: 5, name: "Fanfare", cat: "fx", color: CATEGORY_COLORS.fx,
-					sourceId: "brass_stab", micId: "pzm_boundary",
+					sourceId: "brass_stab", micId: "playback_stereo", inputType: "line", closedLoop: true,
 					gain: 16, phantom: false, pad: true, hpf: true, hpfHz: 60, pan: 0, lrAssign: true,
 					fader: -60, mute: true, stagePos: { x: 4.5, y: 1.0, z: -9.5 },
-					roleNote: "Walk-up award fanfare playback",
+					roleNote: "Walk-up award fanfare playback (closed-loop line)",
 					sends: {
 						M1: { db: -16, pre: true, assigned: true },
 						MTX2: { db: -8, pre: false, assigned: true }
@@ -81103,7 +81691,9 @@ var SF = globalThis.SF = globalThis.SF || {};
 				cat: cat,
 				color: CATEGORY_COLORS[cat] || CATEGORY_COLORS.inst,
 				sourceId: o.sourceId || "warm_pad_amaj7",
-				micId: "pzm_boundary",
+				micId: "direct_line",
+				inputType: "line",
+				closedLoop: true,
 				gain: 18,
 				phantom: false,
 				pad: false,
@@ -81237,7 +81827,9 @@ var SF = globalThis.SF = globalThis.SF || {};
 					cat: cat,
 					color: CATEGORY_COLORS[cat],
 					sourceId: sourceId,
-					micId: "pzm_boundary",
+					micId: "playback_stereo",
+					inputType: "line",
+					closedLoop: true,
 					gain: 18,
 					phantom: false,
 					pad: false,
@@ -81562,11 +82154,15 @@ var SF = globalThis.SF = globalThis.SF || {};
 			if (/hat|ride/.test(n)) return "km184";
 			return "c414_cardioid";
 		}
-		if (role === "bass") return "sm7b";
-		if (role === "fx") return "pzm_boundary";
+		if (role === "bass") return /\bdi\b/.test(n) ? resolveMicId("di_box") : "sm7b";
+		if (role === "fx") return /laptop|video/.test(n) ? resolveMicId("direct_line") : resolveMicId("playback_stereo");
 		if (/ac.*gtr|acoustic/.test(n)) return "km184";
 		if (/el.*gtr|guitar/.test(n)) return "r121";
 		return "c414_cardioid";
+	}
+
+	function isClosedLoopMicId(micId) {
+		return micId === "direct_line" || micId === "di_box" || micId === "playback_stereo";
 	}
 
 	function isCheckableMicEntry(inp) {
@@ -81575,7 +82171,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 		var name = String(inp.name || "").toLowerCase();
 		if (/walk.?in|break.?mus|laptop|sting|fanfare|playback|bgm|dj/.test(name)) return false;
 		if (cat === "noise") return false;
-		if (cat === "fx" && (!inp.micId || inp.micId === "pzm_boundary")) return false;
+		if (cat === "fx" && (!inp.micId || inp.micId === "pzm_boundary" || isClosedLoopMicId(inp.micId) || inp.closedLoop === true)) return false;
 		return cat === "vox" || cat === "drums" || cat === "bass" || cat === "inst" || Boolean(inp.micId);
 	}
 
@@ -81720,12 +82316,22 @@ var SF = globalThis.SF = globalThis.SF || {};
 			if (isWorn) wornCount++;
 			if (role === "vox" && strip && strip.hpf === false) voxNoHpf++;
 
+			var itemIsClosed = Boolean(
+				(ns.acoustics && typeof ns.acoustics.isClosedLoopInput === "function" && ns.acoustics.isClosedLoopInput(micInfo.resolvedId, strip)) ||
+				isClosedLoopMicId(micInfo.resolvedId) ||
+				(strip && (strip.closedLoop === true || strip.inputType === "line" || strip.inputType === "di")) ||
+				(micEntry && (micEntry.closedLoop === true || micEntry.inputType === "line" || micEntry.inputType === "di"))
+			);
+			var itemInputType = (strip && strip.inputType) || (micEntry && micEntry.inputType) || (micInfo.resolvedId === "di_box" ? "di" : (itemIsClosed ? "line" : "mic"));
+
 			items.push({
 				ch: ch,
 				name: (strip && strip.name) ? strip.name : ((assigned && assigned.name) ? String(assigned.name).slice(0, 12) : ("Ch " + (ch + 1))),
 				cat: role,
 				micId: micInfo.resolvedId,
 				micName: (micInfo.mic && micInfo.mic.name) || micInfo.resolvedId,
+				inputType: itemInputType,
+				closedLoop: itemIsClosed,
 				worn: isWorn,
 				sourceId: srcId || null,
 				sourceName: (assigned && assigned.name) || (facSrc && facSrc.name) || (libItem && libItem.name) || null,
@@ -82154,7 +82760,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 		if (items.length === 0) {
 			items = [
 				{ ch: 0, name: "Vox 1", cat: "vox", micId: "sm58", sourceId: "vox_lead_tenor", gain: 26, phantom: false, pad: false, hpf: true, hpfHz: 110, pan: 0, lrAssign: true, stagePos: { x: 0, y: 1.6, z: -4.8 } },
-				{ ch: 1, name: "Keys", cat: "inst", micId: "c414_cardioid", sourceId: "keys_epiano", gain: 18, phantom: false, pad: true, hpf: true, hpfHz: 65, pan: 0, lrAssign: true, stagePos: { x: 2.5, y: 1.1, z: -5.5 } }
+				{ ch: 1, name: "Keys", cat: "inst", micId: "di_box", inputType: "di", closedLoop: true, sourceId: "keys_epiano", gain: 18, phantom: false, pad: true, hpf: true, hpfHz: 65, pan: 0, lrAssign: true, stagePos: { x: 2.5, y: 1.1, z: -5.5 } }
 			];
 		}
 
@@ -82211,7 +82817,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			else if (role === "fx") playbackChs.push(it.ch);
 			else instChs.push(it.ch);
 
-			inputs.push({
+			var rigInputObj = {
 				ch: it.ch,
 				name: it.name || ("Ch " + (it.ch + 1)),
 				cat: role,
@@ -82230,7 +82836,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 				stagePos: it.stagePos ? deepClone(it.stagePos) : { x: round1((i - items.length / 2) * 1.1), y: role === "vox" ? 1.6 : 1.1, z: -5.0 },
 				roleNote: (it.isCustom ? "Custom source: " : "Current rig: ") + (it.sourceName || srcId),
 				sends: sends
-			});
+			};
+			if (it.inputType) rigInputObj.inputType = it.inputType;
+			if (typeof it.closedLoop === "boolean") rigInputObj.closedLoop = it.closedLoop;
+			inputs.push(rigInputObj);
 		}
 
 		var allChs = inputs.map(function (inp) { return inp.ch; });
@@ -82694,22 +83303,24 @@ var SF = globalThis.SF = globalThis.SF || {};
 								if (wd && isFiniteNum(wd.sourceDistM)) sourceDistM = wd.sourceDistM;
 							} catch (e) {}
 						}
+						var micEntryPatch = {
+							micId: mu.resolvedId,
+							pos: pos,
+							aim: aim,
+							sourceDistM: sourceDistM
+						};
+						if (mu.inputType) micEntryPatch.inputType = mu.inputType;
+						if (typeof mu.closedLoop === "boolean") {
+							micEntryPatch.closedLoop = mu.closedLoop;
+							micEntryPatch.acousticPickup = !mu.closedLoop;
+						}
 						if (byStrip[mu.ch] !== undefined) {
-							mics[byStrip[mu.ch]] = Object.assign({}, mics[byStrip[mu.ch]], {
-								micId: mu.resolvedId,
-								pos: pos,
-								aim: aim,
-								sourceDistM: sourceDistM
-							});
+							mics[byStrip[mu.ch]] = Object.assign({}, mics[byStrip[mu.ch]], micEntryPatch);
 						} else {
-							mics.push({
+							mics.push(Object.assign({
 								id: "mic-" + mu.ch,
-								micId: mu.resolvedId,
-								stripId: mu.ch,
-								pos: pos,
-								aim: aim,
-								sourceDistM: sourceDistM
-							});
+								stripId: mu.ch
+							}, micEntryPatch));
 						}
 					}
 					base.mics = mics;
@@ -82765,12 +83376,41 @@ var SF = globalThis.SF = globalThis.SF || {};
 			var inp = template.inputs[ii];
 			var ch = inp.ch;
 			var micMeta = resolveMicMeta(inp.micId || "sm58");
+			var resolvedMicId = micMeta.resolvedId;
+			var isClosed = Boolean(
+				inp.closedLoop === true ||
+				inp.inputType === "line" ||
+				inp.inputType === "di" ||
+				isClosedLoopMicId(inp.micId) ||
+				isClosedLoopMicId(resolvedMicId) ||
+				(micMeta.mic && (micMeta.mic.acousticPickup === false || micMeta.mic.isMicrophone === false || micMeta.mic.type === "line" || micMeta.mic.type === "di" || micMeta.mic.pattern === "direct"))
+			);
+			var resolvedInputType = inp.inputType || (resolvedMicId === "di_box" || inp.micId === "di_box" ? "di" : (isClosed ? "line" : "mic"));
 			resolvedMics[ch] = micMeta;
-			micUpdates.push({ ch: ch, resolvedId: micMeta.resolvedId, mic: micMeta.mic, stagePos: inp.stagePos });
+			micUpdates.push({
+				ch: ch,
+				resolvedId: resolvedMicId,
+				mic: micMeta.mic,
+				stagePos: inp.stagePos,
+				inputType: resolvedInputType,
+				closedLoop: isClosed
+			});
 
 			applyControlSafe(ctx, { control: "channel_name", ch: ch, name: inp.name });
 			if (ctx && typeof ctx.updateInputMeta === "function") {
-				ctx.updateInputMeta(ch, { name: inp.name, cat: inp.cat || "none", sourceNote: inp.roleNote || "" });
+				ctx.updateInputMeta(ch, {
+					name: inp.name,
+					cat: inp.cat || "none",
+					sourceNote: inp.roleNote || "",
+					inputType: resolvedInputType,
+					closedLoop: isClosed,
+					micId: resolvedMicId
+				});
+			}
+			if (ctx && ctx.snapshot && Array.isArray(ctx.snapshot.strips) && ctx.snapshot.strips[ch]) {
+				ctx.snapshot.strips[ch].inputType = resolvedInputType;
+				ctx.snapshot.strips[ch].closedLoop = isClosed;
+				ctx.snapshot.strips[ch].micId = resolvedMicId;
 			}
 			if (isFiniteNum(inp.gain)) applyControlSafe(ctx, { control: "preamp_gain", ch: ch, gainDb: inp.gain });
 			if (typeof inp.phantom === "boolean") applyControlSafe(ctx, { control: "phantom", ch: ch, value: inp.phantom });
@@ -82863,9 +83503,244 @@ var SF = globalThis.SF = globalThis.SF || {};
 		};
 	}
 
+	function formatDbLabel(db) {
+		var n = round1(db);
+		return (n > 0 ? "+" : "") + n + " dB";
+	}
+
+	function buildCueManualInstructions(cue, tpl) {
+		if (!cue || typeof cue !== "object") {
+			return { summary: "", steps: [] };
+		}
+		var inputByCh = {};
+		if (tpl && Array.isArray(tpl.inputs)) {
+			for (var ii = 0; ii < tpl.inputs.length; ii++) {
+				var inp = tpl.inputs[ii];
+				if (inp && typeof inp.ch === "number") inputByCh[inp.ch] = inp;
+			}
+		}
+		var outputByBus = {};
+		if (tpl && Array.isArray(tpl.outputs)) {
+			for (var oi = 0; oi < tpl.outputs.length; oi++) {
+				var outp = tpl.outputs[oi];
+				if (outp && outp.bus) outputByBus[outp.bus] = outp;
+			}
+		}
+		function chLabel(ch) {
+			var info = inputByCh[ch];
+			var chNum = "CH " + String(ch + 1).padStart(2, "0");
+			return info && info.name ? (info.name + " (" + chNum + ")") : chNum;
+		}
+		function busLabel(bus) {
+			var info = outputByBus[bus];
+			return (info && info.label) ? (info.label + " (" + bus + ")") : String(bus);
+		}
+
+		var chOrder = [];
+		var chPlan = {};
+		var busOrder = [];
+		var busPlan = {};
+		var sendSteps = [];
+
+		var acts = Array.isArray(cue.actions) ? cue.actions : [];
+		for (var ai = 0; ai < acts.length; ai++) {
+			var act = acts[ai];
+			if (!act || !act.type) continue;
+			if (act.type === "fader" && typeof act.ch === "number" && isFiniteNum(act.db)) {
+				if (!chPlan[act.ch]) { chPlan[act.ch] = { ch: act.ch, hasFader: false, db: null, hasMute: false, mute: null }; chOrder.push(act.ch); }
+				chPlan[act.ch].hasFader = true;
+				chPlan[act.ch].db = act.db;
+			} else if (act.type === "mute" && typeof act.ch === "number") {
+				if (!chPlan[act.ch]) { chPlan[act.ch] = { ch: act.ch, hasFader: false, db: null, hasMute: false, mute: null }; chOrder.push(act.ch); }
+				chPlan[act.ch].hasMute = true;
+				chPlan[act.ch].mute = Boolean(act.mute);
+			} else if (act.type === "bus_fader" && act.bus && isFiniteNum(act.db)) {
+				if (!busPlan[act.bus]) { busPlan[act.bus] = { bus: act.bus, hasFader: false, db: null, hasMute: false, mute: null }; busOrder.push(act.bus); }
+				busPlan[act.bus].hasFader = true;
+				busPlan[act.bus].db = act.db;
+			} else if (act.type === "bus_mute" && act.bus) {
+				if (!busPlan[act.bus]) { busPlan[act.bus] = { bus: act.bus, hasFader: false, db: null, hasMute: false, mute: null }; busOrder.push(act.bus); }
+				busPlan[act.bus].hasMute = true;
+				busPlan[act.bus].mute = Boolean(act.mute);
+			} else if (act.type === "send" && typeof act.ch === "number" && act.bus && isFiniteNum(act.db)) {
+				var modeTag = act.pre === true ? " (PRE)" : (act.pre === false ? " (POST)" : "");
+				sendSteps.push({
+					text: "Set " + chLabel(act.ch) + " \u2192 " + act.bus + " send to " + formatDbLabel(act.db) + modeTag,
+					ch: act.ch,
+					bus: act.bus,
+					targetDb: round1(act.db),
+					mute: null,
+					kind: "send"
+				});
+			}
+		}
+
+		var activeSteps = [];
+		var faderOnlySteps = [];
+		var muteOnlySteps = [];
+		var busSteps = [];
+		var isHoldPhase = cue.phase === "doors" || cue.phase === "placement" || cue.phase === "soundcheck";
+
+		for (var ci = 0; ci < chOrder.length; ci++) {
+			var cp = chPlan[chOrder[ci]];
+			var lbl = chLabel(cp.ch);
+			if (cp.hasFader && cp.hasMute) {
+				if (cp.mute === false) {
+					var verb = cp.db <= -18 ? "Dip " : "Raise ";
+					activeSteps.push({
+						text: verb + lbl + " fader to " + formatDbLabel(cp.db) + " & unmute",
+						ch: cp.ch,
+						bus: "LR",
+						targetDb: round1(cp.db),
+						mute: false,
+						kind: "fader_unmute"
+					});
+				} else {
+					var mVerb = cp.db <= -55 ? "Pull " : "Set ";
+					faderOnlySteps.push({
+						text: mVerb + lbl + " fader to " + formatDbLabel(cp.db) + " & mute",
+						ch: cp.ch,
+						bus: "LR",
+						targetDb: round1(cp.db),
+						mute: true,
+						kind: "fader_mute"
+					});
+				}
+			} else if (cp.hasFader) {
+				var fVerb = cp.db <= -18 ? "Dip " : "Set ";
+				faderOnlySteps.push({
+					text: fVerb + lbl + " fader to " + formatDbLabel(cp.db),
+					ch: cp.ch,
+					bus: "LR",
+					targetDb: round1(cp.db),
+					mute: null,
+					kind: "fader"
+				});
+			} else if (cp.hasMute) {
+				if (cp.mute === false) {
+					activeSteps.push({
+						text: "Unmute " + lbl,
+						ch: cp.ch,
+						bus: "LR",
+						targetDb: null,
+						mute: false,
+						kind: "mute"
+					});
+				} else {
+					muteOnlySteps.push({
+						text: (isHoldPhase ? "Keep " : "Mute ") + lbl + (isHoldPhase ? " muted" : ""),
+						ch: cp.ch,
+						bus: "LR",
+						targetDb: null,
+						mute: true,
+						kind: "mute"
+					});
+				}
+			}
+		}
+
+		for (var bi = 0; bi < busOrder.length; bi++) {
+			var bp = busPlan[busOrder[bi]];
+			var blbl = busLabel(bp.bus);
+			if (bp.hasFader && bp.hasMute) {
+				busSteps.push({
+					text: (bp.mute ? "Mute " : "Set ") + blbl + " to " + formatDbLabel(bp.db) + (bp.mute ? "" : " & unmute"),
+					ch: null,
+					bus: bp.bus,
+					targetDb: round1(bp.db),
+					mute: bp.mute,
+					kind: "bus_fader"
+				});
+			} else if (bp.hasFader) {
+				busSteps.push({
+					text: "Set " + blbl + " fader to " + formatDbLabel(bp.db),
+					ch: null,
+					bus: bp.bus,
+					targetDb: round1(bp.db),
+					mute: null,
+					kind: "bus_fader"
+				});
+			} else if (bp.hasMute) {
+				busSteps.push({
+					text: (bp.mute ? "Mute " : "Unmute ") + blbl,
+					ch: null,
+					bus: bp.bus,
+					targetDb: null,
+					mute: bp.mute,
+					kind: "bus_mute"
+				});
+			}
+		}
+
+		// Add target faders that were not already listed via explicit fader actions
+		var targetSteps = [];
+		var fTargets = (cue.targets && Array.isArray(cue.targets.faders)) ? cue.targets.faders : [];
+		for (var ti = 0; ti < fTargets.length; ti++) {
+			var ft = fTargets[ti];
+			if (!ft || typeof ft.ch !== "number") continue;
+			if (chPlan[ft.ch] && chPlan[ft.ch].hasFader) continue;
+			var tlbl = ft.label ? (ft.label + " (CH " + String(ft.ch + 1).padStart(2, "0") + ")") : chLabel(ft.ch);
+			var midDb = (isFiniteNum(ft.minDb) && isFiniteNum(ft.maxDb)) ? round1((ft.minDb + ft.maxDb) / 2) : null;
+			targetSteps.push({
+				text: "Set " + tlbl + " fader to " + (isFiniteNum(ft.minDb) && isFiniteNum(ft.maxDb) ? (formatDbLabel(ft.minDb) + ".." + formatDbLabel(ft.maxDb)) : "target level"),
+				ch: ft.ch,
+				bus: "LR",
+				targetDb: midDb,
+				mute: null,
+				kind: "target_fader"
+			});
+		}
+
+		var steps = activeSteps.concat(faderOnlySteps, targetSteps, busSteps, sendSteps, muteOnlySteps);
+
+		// Fallback to objectives when cue has no explicit fader/mute/bus/send actions
+		if (steps.length === 0 && Array.isArray(cue.objectives) && cue.objectives.length > 0) {
+			for (var obi = 0; obi < cue.objectives.length; obi++) {
+				var obj = cue.objectives[obi];
+				if (obj && obj.text) {
+					steps.push({
+						text: String(obj.text),
+						ch: null,
+						bus: null,
+						targetDb: null,
+						mute: null,
+						kind: "objective"
+					});
+				}
+			}
+		}
+
+		// Compose concise summary prioritizing live moves, then summarizing grouped mutes
+		var summaryParts = [];
+		var nonMuteSteps = activeSteps.concat(faderOnlySteps, targetSteps, busSteps, sendSteps);
+		for (var sp = 0; sp < nonMuteSteps.length && summaryParts.length < 3; sp++) {
+			summaryParts.push(nonMuteSteps[sp].text);
+		}
+		if (muteOnlySteps.length === 1) {
+			summaryParts.push(muteOnlySteps[0].text);
+		} else if (muteOnlySteps.length === 2 && summaryParts.length <= 2) {
+			summaryParts.push(muteOnlySteps[0].text);
+			summaryParts.push(muteOnlySteps[1].text);
+		} else if (muteOnlySteps.length >= 2) {
+			var firstLbl = chLabel(muteOnlySteps[0].ch);
+			summaryParts.push((isHoldPhase ? "Keep " : "Mute ") + firstLbl + " +" + (muteOnlySteps.length - 1) + " more muted");
+		}
+		if (summaryParts.length === 0 && steps.length > 0) {
+			for (var fs = 0; fs < steps.length && summaryParts.length < 3; fs++) {
+				summaryParts.push(steps[fs].text);
+			}
+		}
+
+		return {
+			summary: summaryParts.length > 0 ? summaryParts.join(" \u00b7 ") : "No manual fader or mute changes required.",
+			steps: steps
+		};
+	}
+
 	function applyCueActions(cue, explicitCtx, opts) {
 		if (!cue || !Array.isArray(cue.actions)) return [];
 		var o = opts || {};
+		var manualMix = Boolean(o.manualMixMode === true);
 		var ctx = getCtxSafe(explicitCtx);
 		var tel = o.telemetry || ns.telemetry || null;
 		var applied = [];
@@ -82874,15 +83749,19 @@ var SF = globalThis.SF = globalThis.SF || {};
 			var act = cue.actions[i];
 			if (!act || !act.type) continue;
 			if (act.type === "fader") {
+				if (manualMix) continue;
 				applyControlSafe(ctx, { control: "fader", ch: act.ch, db: act.db });
 				applied.push(act);
 			} else if (act.type === "mute") {
+				if (manualMix) continue;
 				applyControlSafe(ctx, { control: "mute", ch: act.ch, mute: Boolean(act.mute) });
 				applied.push(act);
 			} else if (act.type === "bus_fader") {
+				if (manualMix) continue;
 				applyControlSafe(ctx, { control: "bus_fader", bus: act.bus, db: act.db });
 				applied.push(act);
 			} else if (act.type === "bus_mute") {
+				if (manualMix) continue;
 				applyControlSafe(ctx, { control: "bus_mute", bus: act.bus, mute: Boolean(act.mute) });
 				applied.push(act);
 			} else if (act.type === "lr_assign") {
@@ -82915,10 +83794,12 @@ var SF = globalThis.SF = globalThis.SF || {};
 				if (typeof act.pre === "boolean") {
 					applyControlSafe(ctx, { control: "mix_pre_post", ch: act.ch, bus: act.bus, pre: act.pre });
 				}
-				if (isFiniteNum(act.db)) {
+				if (!manualMix && isFiniteNum(act.db)) {
 					applyControlSafe(ctx, { control: "send", ch: act.ch, bus: act.bus, db: act.db });
 				}
-				applied.push(act);
+				if (!manualMix || typeof act.assigned === "boolean" || typeof act.pre === "boolean") {
+					applied.push(act);
+				}
 			} else if (act.type === "source") {
 				applyResolvedSourceToStrip(ctx, act.ch, act.sourceId);
 				applied.push(act);
@@ -83754,6 +84635,12 @@ var SF = globalThis.SF = globalThis.SF || {};
 		var nowFn = typeof o.now === "function" ? o.now : function () { return Date.now(); };
 		var setIntervalFn = typeof o.setInterval === "function" ? o.setInterval : function (fn, ms) { return setInterval(fn, ms); };
 		var clearIntervalFn = typeof o.clearInterval === "function" ? o.clearInterval : function (id) { return clearInterval(id); };
+		var setTimeoutFn = typeof o.setTimeout === "function"
+			? o.setTimeout
+			: (typeof setTimeout === "function" ? function (fn, ms) { return setTimeout(fn, ms); } : null);
+		var clearTimeoutFn = typeof o.clearTimeout === "function"
+			? o.clearTimeout
+			: (typeof clearTimeout === "function" ? function (id) { return clearTimeout(id); } : null);
 		var storage = o.storage || null;
 		var tel = o.telemetry !== undefined ? o.telemetry : (ns.telemetry || null);
 		var scoreMod = o.score !== undefined ? o.score : (ns.score || null);
@@ -83861,22 +84748,41 @@ var SF = globalThis.SF = globalThis.SF || {};
 			];
 		}
 
+		function createIdlePhaseCountdown(totalSec) {
+			return {
+				active: false,
+				secondsLeft: 0,
+				totalSec: clamp(Math.round(Number(totalSec) || 3), 1, 10),
+				targetCueIdx: null,
+				fromPhase: null,
+				toPhase: null,
+				toPhaseLabel: "",
+				prepSummary: "",
+				prepSteps: [],
+				narratorPrep: "",
+				isGo: false
+			};
+		}
+
 		function createRpgState(tpl) {
+			var firstPrep = (tpl && Array.isArray(tpl.cues) && tpl.cues[0]) ? buildCueManualInstructions(tpl.cues[0], tpl) : { summary: "", steps: [] };
 			return {
 				chapter: 0,
 				phase: "idle",
 				phaseLabel: phaseToRpgLabel("idle"),
-				narratorLine: "Standby in the FOH booth. Press GO to begin " + (tpl ? tpl.name : "the show") + ".",
+				narratorLine: "Standby in the FOH booth. Press GO to begin " + (tpl ? tpl.name : "the show") + ". Faders remain under your manual control.",
 				narratorHistory: [],
 				objectives: [],
 				toastQueue: [],
 				xpEarned: 0,
 				level: 1,
-				statusText: "Standby — Press GO to start",
+				statusText: "Standby \u2014 Press GO to start",
 				completedKeys: {},
 				objectivesCompleted: 0,
 				objectivesTotal: countTemplateObjectives(tpl),
-				lastPhase: "idle"
+				lastPhase: "idle",
+				nextPrepSummary: firstPrep.summary,
+				nextPrepSteps: firstPrep.steps
 			};
 		}
 
@@ -83935,11 +84841,29 @@ var SF = globalThis.SF = globalThis.SF || {};
 		}
 
 		var persistedAmb = (persisted.ambience && typeof persisted.ambience === "object") ? persisted.ambience : {};
+		var persistedCountdown = (persisted.countdownConfig && typeof persisted.countdownConfig === "object") ? persisted.countdownConfig : {};
+		var initCountdownConfig = {
+			enabled: (typeof o.phaseCountdownEnabled === "boolean")
+				? o.phaseCountdownEnabled
+				: (typeof persistedCountdown.enabled === "boolean" ? persistedCountdown.enabled : (typeof window !== "undefined")),
+			seconds: clamp(Math.round(Number(o.phaseCountdownSec !== undefined ? o.phaseCountdownSec : persistedCountdown.seconds) || 3), 1, 10),
+			audioEnabled: o.phaseCountdownAudio !== undefined
+				? (o.phaseCountdownAudio !== false)
+				: (persistedCountdown.audioEnabled !== undefined ? persistedCountdown.audioEnabled !== false : true),
+			voiceEnabled: o.phaseCountdownVoice !== undefined
+				? Boolean(o.phaseCountdownVoice)
+				: Boolean(persistedCountdown.voiceEnabled)
+		};
 		var state = {
 			templateId: initialTplId,
 			template: initialTpl,
 			status: "idle", // idle | running | paused | completed
 			mode: (o.mode === "practice" || persisted.mode === "practice") ? "practice" : "rehearsal",
+			manualMixMode: (o.manualMixMode !== undefined)
+				? Boolean(o.manualMixMode)
+				: (typeof persisted.manualMixMode === "boolean" ? persisted.manualMixMode : true),
+			countdownConfig: initCountdownConfig,
+			phaseCountdown: createIdlePhaseCountdown(initCountdownConfig.seconds),
 			currentIndex: -1,
 			elapsedSec: 0,
 			cueElapsedSec: 0,
@@ -83967,6 +84891,8 @@ var SF = globalThis.SF = globalThis.SF || {};
 		};
 
 		var timerId = null;
+		var countdownIntervalId = null;
+		var goClearTimerId = null;
 		var lastTickMs = null;
 		var listeners = [];
 		var busUnsubs = [];
@@ -84023,7 +84949,9 @@ var SF = globalThis.SF = globalThis.SF || {};
 				statusText: r.statusText,
 				objectivesCompleted: r.objectivesCompleted,
 				objectivesTotal: r.objectivesTotal,
-				pttChannels: getPttChannels(state.template, ctx)
+				pttChannels: getPttChannels(state.template, ctx),
+				nextPrepSummary: String(r.nextPrepSummary || ""),
+				nextPrepSteps: deepClone(r.nextPrepSteps || [])
 			};
 		}
 
@@ -84246,10 +85174,39 @@ var SF = globalThis.SF = globalThis.SF || {};
 			return changed;
 		}
 
+		function refreshPrepInstructions() {
+			var r = state.rpg;
+			if (!r) return { summary: "", steps: [] };
+			if (state.status === "completed" || !state.manualMixMode) {
+				r.nextPrepSummary = "";
+				r.nextPrepSteps = [];
+				return { summary: "", steps: [] };
+			}
+			var targetCue = (state.status === "idle")
+				? ((state.template && Array.isArray(state.template.cues) && state.template.cues[0]) || null)
+				: getCurrentCue();
+			if (!targetCue) {
+				r.nextPrepSummary = "";
+				r.nextPrepSteps = [];
+				return { summary: "", steps: [] };
+			}
+			var prep = buildCueManualInstructions(targetCue, state.template);
+			var nextCue = (state.status !== "idle") ? getNextCue() : null;
+			var summary = prep.summary;
+			if (nextCue && nextCue.phase !== targetCue.phase) {
+				summary = summary + " \u00b7 Next (" + phaseToRpgLabel(nextCue.phase) + "): " + (nextCue.title || nextCue.id);
+			}
+			r.nextPrepSummary = summary;
+			r.nextPrepSteps = prep.steps;
+			return prep;
+		}
+
 		function persist() {
 			writePersistedState({
 				lastTemplateId: state.templateId,
 				mode: state.mode,
+				manualMixMode: Boolean(state.manualMixMode),
+				countdownConfig: deepClone(state.countdownConfig),
 				currentIndex: state.currentIndex,
 				status: state.status === "running" ? "paused" : state.status,
 				checked: state.checked,
@@ -84309,6 +85266,9 @@ var SF = globalThis.SF = globalThis.SF || {};
 				status: state.status,
 				phase: computePhase(state.status, curCue),
 				mode: state.mode,
+				manualMixMode: Boolean(state.manualMixMode),
+				countdownConfig: deepClone(state.countdownConfig),
+				phaseCountdown: deepClone(state.phaseCountdown),
 				currentIndex: state.currentIndex,
 				currentCue: curCue,
 				nextCue: getNextCue(),
@@ -84665,11 +85625,34 @@ var SF = globalThis.SF = globalThis.SF || {};
 			busUnsubs = [];
 		}
 
+		function triggerCountdownAudio(step, label) {
+			if (!state.countdownConfig.audioEnabled) return;
+			if (ns.audio && typeof ns.audio.playCountdownCue === "function") {
+				try {
+					ns.audio.playCountdownCue(step, label, {
+						voiceEnabled: Boolean(state.countdownConfig.voiceEnabled)
+					});
+				} catch (e) {}
+			}
+		}
+
+		function clearCountdownTimers() {
+			if (countdownIntervalId !== null) {
+				clearIntervalFn(countdownIntervalId);
+				countdownIntervalId = null;
+			}
+			if (goClearTimerId !== null) {
+				if (clearTimeoutFn) clearTimeoutFn(goClearTimerId);
+				goClearTimerId = null;
+			}
+		}
+
 		function stopTimer() {
 			if (timerId !== null) {
 				clearIntervalFn(timerId);
 				timerId = null;
 			}
+			clearCountdownTimers();
 			lastTickMs = null;
 		}
 
@@ -84855,6 +85838,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			applyCueActions(cue, ctx, {
 				telemetry: tel,
 				skipActionMarkers: true,
+				manualMixMode: Boolean(state.manualMixMode),
 				preserveRig: Boolean(state.preserveRigSession || (state.template && (state.template.preserveRig || state.template.adapted))),
 				template: state.template
 			});
@@ -84869,7 +85853,11 @@ var SF = globalThis.SF = globalThis.SF || {};
 			if (nextPhase !== prevPhase || idx === 0) {
 				pushToast("phase", state.rpg.phaseLabel, cue.title || ("Chapter " + (idx + 1)), 0);
 			}
+			var cuePrep = refreshPrepInstructions();
 			var introLine = cue.narratorIntro || cue.description || ("Chapter " + (idx + 1) + ": " + (cue.title || ""));
+			if (state.manualMixMode && cuePrep && cuePrep.steps && cuePrep.steps.length > 0 && cuePrep.summary) {
+				introLine = introLine + " \u2014 Manual faders: " + cuePrep.summary;
+			}
 			pushNarrator("Narrator", introLine, "cue", nextPhase);
 
 			if (cue.scenarioId && SCENARIOS[cue.scenarioId]) {
@@ -84916,6 +85904,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			var lo = loadOpts || {};
 			stopTimer();
 			stopTelemetryIfActive();
+			state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
 			state.templateId = tpl.id;
 			state.template = tpl;
 			state.status = "idle";
@@ -84941,11 +85930,13 @@ var SF = globalThis.SF = globalThis.SF || {};
 			state.rigInspection = inspectRigAndSources(getCtx());
 			state.rigInspection.adapted = Boolean(lo.adaptToRig || state.template.adapted || state.preserveRigSession);
 			state.rpg = createRpgState(state.template);
+			refreshPrepInstructions();
 			state.ambience.enabled = false;
 			state.ambience.profile = "hvac_empty";
 			applyAmbience(getCtx(), state.ambience);
 			emitRpg();
 			persist();
+			notify("show:countdown");
 			notify("show:state");
 			return getDerivedState();
 		}
@@ -84967,6 +85958,8 @@ var SF = globalThis.SF = globalThis.SF || {};
 			state.soundcheck.active = false;
 			state.soundcheck.activeTestCh = null;
 			stopTimer();
+			var hadCountdown = Boolean(state.phaseCountdown.active || state.phaseCountdown.isGo);
+			state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
 			var finishedRun = stopTelemetryIfActive();
 			state.status = "completed";
 			state.endedAt = new Date(nowFn()).toISOString();
@@ -84976,9 +85969,11 @@ var SF = globalThis.SF = globalThis.SF || {};
 			state.rpg.phase = "completed";
 			state.rpg.phaseLabel = phaseToRpgLabel("completed");
 			state.rpg.lastPhase = "completed";
+			state.rpg.nextPrepSummary = "";
+			state.rpg.nextPrepSteps = [];
 			var epilogueText = "Epilogue: Show complete! Earned " + state.rpg.xpEarned + " XP (Level " + state.rpg.level + ") with " + state.rpg.objectivesCompleted + "/" + state.rpg.objectivesTotal + " objectives.";
 			pushNarrator("Narrator", epilogueText, "epilogue", "completed");
-			pushToast("epilogue", "EPILOGUE — Show Complete", epilogueText, 0);
+			pushToast("epilogue", "EPILOGUE \u2014 Show Complete", epilogueText, 0);
 			updateRpgStatusText();
 			emitRpg();
 
@@ -84996,13 +85991,180 @@ var SF = globalThis.SF = globalThis.SF || {};
 				lastTelemetryRun: finishedRun || state.lastTelemetryRun
 			}, { score: scoreMod, telemetryRun: finishedRun || state.lastTelemetryRun });
 			persist();
+			if (hadCountdown) notify("show:countdown");
 			notify("show:completed");
 			return getDerivedState();
 		}
 
-		function go() {
+		function setManualMixMode(enabled) {
+			state.manualMixMode = Boolean(enabled);
+			refreshPrepInstructions();
+			emitRpg();
+			persist();
+			notify("show:state");
+			return getDerivedState();
+		}
+
+		function setPhaseCountdownConfig(patch) {
+			var p = (patch && typeof patch === "object") ? patch : {};
+			var cfg = state.countdownConfig;
+			if (typeof p.enabled === "boolean") cfg.enabled = p.enabled;
+			if (p.seconds !== undefined && isFiniteNum(Number(p.seconds))) {
+				cfg.seconds = clamp(Math.round(Number(p.seconds)), 1, 10);
+			}
+			if (typeof p.audioEnabled === "boolean") cfg.audioEnabled = p.audioEnabled;
+			if (typeof p.voiceEnabled === "boolean") cfg.voiceEnabled = p.voiceEnabled;
+			if (!cfg.enabled && state.phaseCountdown.active) {
+				clearCountdownTimers();
+				state.phaseCountdown = createIdlePhaseCountdown(cfg.seconds);
+			} else if (!state.phaseCountdown.active && !state.phaseCountdown.isGo) {
+				state.phaseCountdown.totalSec = cfg.seconds;
+			}
+			persist();
+			notify("show:countdown");
+			notify("show:state");
+			return getDerivedState();
+		}
+
+		function commitCountdownGo(showBriefGo) {
+			var pc = state.phaseCountdown;
+			var targetIdx = pc.targetCueIdx;
+			var toPhaseLabel = pc.toPhaseLabel;
+			var fromPhase = pc.fromPhase;
+			var toPhase = pc.toPhase;
+			var totalSec = pc.totalSec;
+			var prepSummary = pc.prepSummary;
+			var prepSteps = pc.prepSteps;
+			var narratorPrep = pc.narratorPrep;
+			clearCountdownTimers();
+
+			triggerCountdownAudio(0, toPhaseLabel);
+			if (showBriefGo) {
+				state.phaseCountdown = {
+					active: false,
+					secondsLeft: 0,
+					totalSec: totalSec,
+					targetCueIdx: null,
+					fromPhase: fromPhase,
+					toPhase: toPhase,
+					toPhaseLabel: toPhaseLabel,
+					prepSummary: prepSummary,
+					prepSteps: prepSteps,
+					narratorPrep: narratorPrep,
+					isGo: true
+				};
+			} else {
+				state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
+			}
+
+			if (targetIdx !== null && state.template && targetIdx >= 0 && targetIdx < state.template.cues.length) {
+				if (state.status === "paused") {
+					state.status = "running";
+					startTimer();
+				} else if (state.status === "idle" || state.status === "completed") {
+					state.status = "running";
+					attachBusListeners();
+					startTelemetryIfNeeded();
+					startTimer();
+				}
+				activateCue(targetIdx);
+			}
+			notify("show:countdown");
+			notify("show:cue");
+
+			if (showBriefGo && setTimeoutFn) {
+				goClearTimerId = setTimeoutFn(function () {
+					goClearTimerId = null;
+					if (state.phaseCountdown.isGo) {
+						state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
+						notify("show:countdown");
+					}
+				}, 600);
+				if (goClearTimerId && typeof goClearTimerId.unref === "function") {
+					goClearTimerId.unref();
+				}
+			}
+		}
+
+		function startPhaseCountdown(targetCueIdx, cdOpts) {
+			if (!state.template || !Array.isArray(state.template.cues) || typeof targetCueIdx !== "number" || !Number.isInteger(targetCueIdx) || targetCueIdx < 0 || targetCueIdx >= state.template.cues.length) {
+				return getDerivedState();
+			}
+			clearCountdownTimers();
+			var co = (cdOpts && typeof cdOpts === "object") ? cdOpts : {};
+			var sec = isFiniteNum(co.seconds) ? clamp(Math.round(co.seconds), 1, 10) : state.countdownConfig.seconds;
+			var curCue = getCurrentCue();
+			var targetCue = state.template.cues[targetCueIdx];
+			var fromPhase = computePhase(state.status, curCue);
+			var toPhase = (targetCue && VALID_PHASE_SET[targetCue.phase]) ? targetCue.phase : "show";
+			var toPhaseLabel = phaseToRpgLabel(toPhase);
+			var prep = buildCueManualInstructions(targetCue, state.template);
+			var narratorPrep = "Standby for " + toPhaseLabel + " in " + sec + "s" + (prep.summary ? (" \u2014 " + prep.summary) : "");
+
+			state.phaseCountdown = {
+				active: true,
+				secondsLeft: sec,
+				totalSec: sec,
+				targetCueIdx: targetCueIdx,
+				fromPhase: fromPhase,
+				toPhase: toPhase,
+				toPhaseLabel: toPhaseLabel,
+				prepSummary: prep.summary,
+				prepSteps: prep.steps,
+				narratorPrep: narratorPrep,
+				isGo: false
+			};
+			state.rpg.nextPrepSummary = prep.summary;
+			state.rpg.nextPrepSteps = prep.steps;
+			pushNarrator("Stage Manager", narratorPrep, "countdown", toPhase);
+			emitRpg();
+			triggerCountdownAudio(sec, toPhaseLabel);
+			notify("show:countdown");
+
+			countdownIntervalId = setIntervalFn(function () {
+				if (!state.phaseCountdown.active) {
+					clearCountdownTimers();
+					return;
+				}
+				var nextLeft = state.phaseCountdown.secondsLeft - 1;
+				if (nextLeft > 0) {
+					state.phaseCountdown.secondsLeft = nextLeft;
+					triggerCountdownAudio(nextLeft, state.phaseCountdown.toPhaseLabel);
+					notify("show:countdown");
+					return;
+				}
+				commitCountdownGo(true);
+			}, 1000);
+			return getDerivedState();
+		}
+
+		function skipCountdown() {
+			if (!state.phaseCountdown.active) return getDerivedState();
+			commitCountdownGo(false);
+			return getDerivedState();
+		}
+
+		function cancelCountdown() {
+			var wasActive = Boolean(state.phaseCountdown.active || state.phaseCountdown.isGo);
+			clearCountdownTimers();
+			state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
+			if (wasActive) {
+				refreshPrepInstructions();
+				emitRpg();
+			}
+			notify("show:countdown");
+			return getDerivedState();
+		}
+
+		function go(goOpts) {
+			var goOptions = (goOpts && typeof goOpts === "object") ? goOpts : {};
 			if (!state.template || state.template.cues.length === 0) return getDerivedState();
+			if (state.phaseCountdown.active && !goOptions.immediate) {
+				return skipCountdown();
+			}
 			if (state.status === "idle" || state.status === "completed") {
+				clearCountdownTimers();
+				state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
 				state.cueObservations = {};
 				state.markers = [];
 				state.scenarios = { active: [], resolved: [], scoreBonus: 0 };
@@ -85021,14 +86183,25 @@ var SF = globalThis.SF = globalThis.SF || {};
 				notify("show:cue");
 				return getDerivedState();
 			}
+			var nextIdx = state.currentIndex + 1;
+			if (nextIdx >= state.template.cues.length) {
+				clearCountdownTimers();
+				state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
+				return complete();
+			}
+			var curCue = getCurrentCue();
+			var curPhase = (curCue && curCue.phase) || computePhase(state.status, curCue);
+			var targetCue = state.template.cues[nextIdx];
+			var targetPhase = (targetCue && targetCue.phase) || "show";
+			if (state.countdownConfig.enabled && !goOptions.immediate && targetPhase !== curPhase) {
+				return startPhaseCountdown(nextIdx);
+			}
+			clearCountdownTimers();
+			state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
 			// If paused or running: advance to next cue, or finish on last cue
 			if (state.status === "paused") {
 				state.status = "running";
 				startTimer();
-			}
-			var nextIdx = state.currentIndex + 1;
-			if (nextIdx >= state.template.cues.length) {
-				return complete();
 			}
 			activateCue(nextIdx);
 			notify("show:cue");
@@ -85037,12 +86210,16 @@ var SF = globalThis.SF = globalThis.SF || {};
 
 		function prev() {
 			if (!state.template || state.currentIndex < 0) return getDerivedState();
+			var hadCountdown = Boolean(state.phaseCountdown.active || state.phaseCountdown.isGo);
+			clearCountdownTimers();
+			state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
 			var targetIdx = Math.max(0, state.currentIndex - 1);
 			if (state.status === "completed") {
 				state.status = "running";
 				startTimer();
 			}
 			activateCue(targetIdx);
+			if (hadCountdown) notify("show:countdown");
 			notify("show:cue");
 			return getDerivedState();
 		}
@@ -85051,11 +86228,15 @@ var SF = globalThis.SF = globalThis.SF || {};
 			if (state.status !== "running") return getDerivedState();
 			var cur = getCurrentCue();
 			if (cur) captureCtxSample(cur.id);
+			var hadCountdown = Boolean(state.phaseCountdown.active || state.phaseCountdown.isGo);
 			stopTimer();
+			state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
 			state.status = "paused";
+			refreshPrepInstructions();
 			updateRpgStatusText();
 			emitRpg();
 			persist();
+			if (hadCountdown) notify("show:countdown");
 			notify("show:state");
 			return getDerivedState();
 		}
@@ -85079,12 +86260,16 @@ var SF = globalThis.SF = globalThis.SF || {};
 
 		var PHASE_SEQUENCE = ["placement", "soundcheck", "doors", "show", "outro"];
 
-		function advancePhase() {
+		function advancePhase(advOpts) {
+			var ao = (advOpts && typeof advOpts === "object") ? advOpts : {};
 			if (!state.template || !Array.isArray(state.template.cues) || state.template.cues.length === 0) {
 				return getDerivedState();
 			}
+			if (state.phaseCountdown.active && !ao.immediate) {
+				return skipCountdown();
+			}
 			if (state.status === "idle" || state.status === "completed") {
-				return go();
+				return go(ao);
 			}
 			var cur = getCurrentCue();
 			var curPhase = (cur && cur.phase) || computePhase(state.status, cur);
@@ -85094,6 +86279,9 @@ var SF = globalThis.SF = globalThis.SF || {};
 				var targetPhase = PHASE_SEQUENCE[p];
 				for (var i = Math.max(0, state.currentIndex + 1); i < cues.length; i++) {
 					if (cues[i] && cues[i].phase === targetPhase) {
+						if (state.countdownConfig.enabled && !ao.immediate && targetPhase !== curPhase) {
+							return startPhaseCountdown(i);
+						}
 						return jumpTo(i);
 					}
 				}
@@ -85146,6 +86334,9 @@ var SF = globalThis.SF = globalThis.SF || {};
 				}
 			}
 			if (idx < 0 || idx >= state.template.cues.length) return getDerivedState();
+			var hadCountdown = Boolean(state.phaseCountdown.active || state.phaseCountdown.isGo);
+			clearCountdownTimers();
+			state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
 			if (state.status === "idle" || state.status === "completed") {
 				state.soundcheck = createSoundcheckState(state.template);
 				state.rpg = createRpgState(state.template);
@@ -85158,6 +86349,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			state.status = "running";
 			activateCue(idx);
 			startTimer();
+			if (hadCountdown) notify("show:countdown");
 			notify("show:cue");
 			return getDerivedState();
 		}
@@ -85166,6 +86358,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			var ro = restartOpts || {};
 			stopTimer();
 			stopTelemetryIfActive();
+			state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
 			state.status = "idle";
 			state.currentIndex = -1;
 			state.elapsedSec = 0;
@@ -85180,6 +86373,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			state.endedAt = null;
 			state.soundcheck = createSoundcheckState(state.template);
 			state.rpg = createRpgState(state.template);
+			refreshPrepInstructions();
 			state.ambience.enabled = false;
 			state.ambience.profile = "hvac_empty";
 			applyAmbience(getCtx(), state.ambience);
@@ -85190,6 +86384,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			state.rigInspection.adapted = Boolean(state.preserveRigSession || (state.template && state.template.adapted));
 			emitRpg();
 			persist();
+			notify("show:countdown");
 			notify("show:state");
 			return getDerivedState();
 		}
@@ -85286,6 +86481,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 							if (scNext >= state.template.cues.length) {
 								return complete();
 							}
+							if (state.phaseCountdown.active && state.phaseCountdown.targetCueIdx === scNext) {
+								notify("show:tick");
+								return getDerivedState();
+							}
 							activateCue(scNext);
 							notify("show:cue");
 							return getDerivedState();
@@ -85293,18 +86492,35 @@ var SF = globalThis.SF = globalThis.SF || {};
 						// Rehearsal mode: expired flips true at 0s without auto-advancing
 						notify("show:tick");
 						return getDerivedState();
+					} else if (state.mode === "practice" && state.countdownConfig.enabled && !state.phaseCountdown.active && !state.phaseCountdown.isGo) {
+						var scUpcoming = state.currentIndex + 1;
+						var scNextCue = (state.template && state.template.cues) ? state.template.cues[scUpcoming] : null;
+						if (scNextCue && scNextCue.phase !== cur.phase && rem > 0 && rem <= state.countdownConfig.seconds) {
+							startPhaseCountdown(scUpcoming);
+						}
 					}
 				}
 				captureCtxSample(cur.id);
 				evaluateRpgObjectives();
-				if (state.mode === "practice" && state.cueElapsedSec >= cur.duration) {
+				if (state.mode === "practice") {
 					var nextIdx = state.currentIndex + 1;
-					if (nextIdx >= state.template.cues.length) {
-						return complete();
+					var nextCueObj = (state.template && state.template.cues) ? state.template.cues[nextIdx] : null;
+					var remCur = cur.duration - state.cueElapsedSec;
+					if (nextCueObj && nextCueObj.phase !== cur.phase && state.countdownConfig.enabled && !state.phaseCountdown.active && !state.phaseCountdown.isGo && remCur > 0 && remCur <= state.countdownConfig.seconds) {
+						startPhaseCountdown(nextIdx);
 					}
-					activateCue(nextIdx);
-					notify("show:cue");
-					return getDerivedState();
+					if (state.cueElapsedSec >= cur.duration) {
+						if (nextIdx >= state.template.cues.length) {
+							return complete();
+						}
+						if (state.phaseCountdown.active && state.phaseCountdown.targetCueIdx === nextIdx) {
+							notify("show:tick");
+							return getDerivedState();
+						}
+						activateCue(nextIdx);
+						notify("show:cue");
+						return getDerivedState();
+					}
 				}
 			}
 			notify("show:tick");
@@ -85616,6 +86832,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 
 		function dispose() {
 			stopTimer();
+			state.phaseCountdown = createIdlePhaseCountdown(state.countdownConfig.seconds);
 			detachBusListeners();
 			detachSoftKeyListener();
 			listeners = [];
@@ -85637,6 +86854,11 @@ var SF = globalThis.SF = globalThis.SF || {};
 			restart: restart,
 			complete: complete,
 			setMode: setMode,
+			setManualMixMode: setManualMixMode,
+			setPhaseCountdownConfig: setPhaseCountdownConfig,
+			startPhaseCountdown: startPhaseCountdown,
+			skipCountdown: skipCountdown,
+			cancelCountdown: cancelCountdown,
 			toggleChecklist: toggleChecklist,
 			readMic: readMic,
 			readNextMic: readNextMic,
@@ -85695,6 +86917,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 		buildPracticeShowFromRig: buildPracticeShowFromRig,
 		adaptTemplateToRig: adaptTemplateToRig,
 		applyTemplate: applyTemplate,
+		buildCueManualInstructions: buildCueManualInstructions,
 		applyCueActions: applyCueActions,
 		gradeCue: gradeCue,
 		buildShowReport: buildShowReport,
@@ -86269,6 +87492,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 
 	function isCondenserInput(inp) {
 		if (!inp) return false;
+		if (inp.closedLoop === true || inp.inputType === "line" || inp.inputType === "di" || inp.micId === "direct_line" || inp.micId === "di_box" || inp.micId === "playback_stereo") return false;
 		if (inp.phantom === true) return true;
 		var m = String(inp.micId || "");
 		return CONDENSER_MIC_RE.test(m) && inp.cat !== "fx";
@@ -86854,13 +88078,14 @@ var SF = globalThis.SF = globalThis.SF || {};
 			posY = round1(stageGeo.stageY + 1.8);
 			posZ = round1(clamp(stageGeo.stageZ + Math.min(8, stageGeo.l * 0.35), -stageGeo.l * 0.4, stageGeo.l * 0.4));
 		}
+		var isClosedSpec = Boolean(spec.closedLoop === true || spec.inputType === "line" || spec.inputType === "di" || spec.micId === "direct_line" || spec.micId === "di_box" || spec.micId === "playback_stereo");
 		var out = {
 			ch: ch,
 			name: spec.name,
 			cat: spec.cat,
 			color: CATEGORY_COLORS[spec.cat] || CATEGORY_COLORS.inst,
 			sourceId: getValidSourceId(spec.sourceId, "vox_baritone_spoken"),
-			micId: getValidMicId(spec.micId, "sm58"),
+			micId: getValidMicId(spec.micId, isClosedSpec ? "pzm_boundary" : "sm58"),
 			gain: isFiniteNum(spec.gain) ? spec.gain : 24,
 			phantom: Boolean(spec.phantom),
 			pad: Boolean(spec.pad),
@@ -86875,6 +88100,8 @@ var SF = globalThis.SF = globalThis.SF || {};
 			sends: spec.sends || {}
 		};
 		if (spec.pushToTalk) out.pushToTalk = true;
+		if (spec.inputType) out.inputType = spec.inputType;
+		if (typeof spec.closedLoop === "boolean") out.closedLoop = spec.closedLoop;
 		return out;
 	}
 
@@ -86900,8 +88127,8 @@ var SF = globalThis.SF = globalThis.SF || {};
 			rawSpecs.push({ name: "Podium", cat: "vox", sourceId: "vox_baritone_spoken", micId: rng.pick(arch.podiumMics), pushToTalk: true, gain: 26, phantom: true, hpf: true, hpfHz: 120, roleNote: "Shure PTT podium gooseneck", sends: buildSends(busList, { M1: { db: -18, pre: true, assigned: true }, M2: { db: -12, pre: true, assigned: true }, M3: { db: -16, pre: true, assigned: true }, GRP1: { db: 0, pre: false, assigned: true }, MTX2: { db: -6, pre: false, assigned: true } }) });
 			rawSpecs.push({ name: "Keynote", cat: "vox", sourceId: "vox_lead_soprano", micId: rng.pick(["shure_mx153", "shure_mx150", "shure_tl47"]), gain: 26, phantom: true, hpf: true, hpfHz: 120, roleNote: "Keynote presenter earset/lav", sends: buildSends(busList, { M1: { db: -20, pre: true, assigned: true }, M2: { db: -12, pre: true, assigned: true }, M3: { db: -16, pre: true, assigned: true }, FX1: { db: -22, pre: false, assigned: true }, GRP1: { db: 0, pre: false, assigned: true }, MTX1: { db: -6, pre: false, assigned: true }, MTX2: { db: -6, pre: false, assigned: true } }) });
 			rawSpecs.push({ name: "QA Run", cat: "vox", sourceId: "vox_baritone_spoken", micId: "sm58", gain: 26, phantom: false, hpf: true, hpfHz: 100, roleNote: "Audience Q&A handheld mic", sends: buildSends(busList, { M1: { db: -24, pre: true, assigned: true }, M4: { db: -12, pre: true, assigned: true }, MTX1: { db: -6, pre: false, assigned: true }, MTX2: { db: -6, pre: false, assigned: true } }) });
-			rawSpecs.push({ name: "WalkIn", cat: "fx", sourceId: "warm_pad_amaj7", micId: "pzm_boundary", gain: 14, phantom: false, hpf: true, hpfHz: 40, fader: -12, mute: false, roleNote: "House walk-in & walk-out bed", sends: buildSends(busList, { M2: { db: -18, pre: true, assigned: true }, GRP2: { db: 0, pre: false, assigned: true }, MTX1: { db: -12, pre: false, assigned: true }, MTX2: { db: -12, pre: false, assigned: true } }) });
-			rawSpecs.push({ name: "Laptop", cat: "fx", sourceId: "keys_epiano", micId: "pzm_boundary", gain: 12, phantom: false, pad: true, hpf: true, hpfHz: 40, roleNote: "Keynote presentation / video DI", sends: buildSends(busList, { M1: { db: -14, pre: true, assigned: true }, M2: { db: -14, pre: true, assigned: true }, GRP2: { db: 0, pre: false, assigned: true }, MTX1: { db: -6, pre: false, assigned: true }, MTX2: { db: -6, pre: false, assigned: true } }) });
+			rawSpecs.push({ name: "WalkIn", cat: "fx", sourceId: "warm_pad_amaj7", micId: "playback_stereo", inputType: "line", closedLoop: true, gain: 14, phantom: false, hpf: true, hpfHz: 40, fader: -12, mute: false, roleNote: "House walk-in & walk-out bed (closed-loop line)", sends: buildSends(busList, { M2: { db: -18, pre: true, assigned: true }, GRP2: { db: 0, pre: false, assigned: true }, MTX1: { db: -12, pre: false, assigned: true }, MTX2: { db: -12, pre: false, assigned: true } }) });
+			rawSpecs.push({ name: "Laptop", cat: "fx", sourceId: "keys_epiano", micId: "direct_line", inputType: "line", closedLoop: true, gain: 12, phantom: false, pad: true, hpf: true, hpfHz: 40, roleNote: "Keynote presentation / video DI (closed-loop line)", sends: buildSends(busList, { M1: { db: -14, pre: true, assigned: true }, M2: { db: -14, pre: true, assigned: true }, GRP2: { db: 0, pre: false, assigned: true }, MTX1: { db: -6, pre: false, assigned: true }, MTX2: { db: -6, pre: false, assigned: true } }) });
 
 			var extrasCorp = [
 				{ name: "Panel 1", cat: "vox", sourceId: "vox_lead_tenor", micId: rng.pick(lavPool), gain: 28, phantom: true, hpf: true, hpfHz: 110, pan: -0.35, roleNote: "Panelist 1 lavalier" },
@@ -86909,12 +88136,12 @@ var SF = globalThis.SF = globalThis.SF || {};
 				{ name: "Panel 3", cat: "vox", sourceId: "vox_baritone_spoken", micId: rng.pick(lavPool), gain: 26, phantom: true, hpf: true, hpfHz: 105, pan: 0.12, roleNote: "Panelist 3 lavalier" },
 				{ name: "Panel 4", cat: "vox", sourceId: "vox_lead_tenor", micId: rng.pick(lavPool), gain: 28, phantom: true, hpf: true, hpfHz: 115, pan: 0.35, roleNote: "Panelist 4 lavalier" },
 				{ name: "Aud Mic", cat: "vox", sourceId: "vox_choir_ensemble", micId: "c414_omni", gain: 30, phantom: true, hpf: true, hpfHz: 120, lrAssign: false, isRoomAmb: true, roleNote: "Stream room ambience mic (OFF in PA)" },
-				{ name: "Sting", cat: "fx", sourceId: "brass_stab", micId: "pzm_boundary", gain: 16, phantom: false, pad: true, hpf: true, hpfHz: 60, roleNote: "Awards sting playback" },
+				{ name: "Sting", cat: "fx", sourceId: "brass_stab", micId: "playback_stereo", inputType: "line", closedLoop: true, gain: 16, phantom: false, pad: true, hpf: true, hpfHz: 60, roleNote: "Awards sting playback (closed-loop line)" },
 				{ name: "QA Run 2", cat: "vox", sourceId: "vox_lead_soprano", micId: "sm58", gain: 26, phantom: false, hpf: true, hpfHz: 100, roleNote: "Second Q&A aisle handheld" },
 				{ name: "Podium B", cat: "vox", sourceId: "vox_baritone_spoken", micId: rng.pick(arch.podiumMics), pushToTalk: true, gain: 26, phantom: true, hpf: true, hpfHz: 120, roleNote: "Backup lectern PTT gooseneck" },
 				{ name: "Panel 5", cat: "vox", sourceId: "vox_lead_soprano", micId: rng.pick(lavPool), gain: 27, phantom: true, hpf: true, hpfHz: 115, pan: -0.25, roleNote: "Panelist 5 lavalier" },
 				{ name: "Panel 6", cat: "vox", sourceId: "vox_baritone_spoken", micId: rng.pick(lavPool), gain: 27, phantom: true, hpf: true, hpfHz: 115, pan: 0.25, roleNote: "Panelist 6 lavalier" },
-				{ name: "Video B", cat: "fx", sourceId: "piano_grand_chords", micId: "pzm_boundary", gain: 12, phantom: false, pad: true, hpf: true, hpfHz: 40, roleNote: "Backup video playback DI" },
+				{ name: "Video B", cat: "fx", sourceId: "piano_grand_chords", micId: "direct_line", inputType: "line", closedLoop: true, gain: 12, phantom: false, pad: true, hpf: true, hpfHz: 40, roleNote: "Backup video playback DI (closed-loop line)" },
 				{ name: "Host Spare", cat: "vox", sourceId: "vox_lead_tenor", micId: rng.pick(lavPool), gain: 25, phantom: true, hpf: true, hpfHz: 110, roleNote: "Spare presenter lavalier" },
 				{ name: "Q&A 3", cat: "vox", sourceId: "vox_baritone_spoken", micId: "sm58", gain: 26, phantom: false, hpf: true, hpfHz: 100, roleNote: "Balcony Q&A handheld" },
 				{ name: "Room R", cat: "vox", sourceId: "vox_choir_ensemble", micId: "c414_omni", gain: 30, phantom: true, hpf: true, hpfHz: 120, lrAssign: false, isRoomAmb: true, roleNote: "Broadcast room right (OFF in PA)" }
@@ -86937,11 +88164,11 @@ var SF = globalThis.SF = globalThis.SF || {};
 			rawSpecs.push({ name: "Bass", cat: "bass", sourceId: rng.pick(["bass_fingered", "bass_pick_rock"]), micId: "sm7b", gain: 26, phantom: false, hpf: true, hpfHz: 40, roleNote: "Bass amp / DI", sends: buildSends(busList, { M2: { db: -10, pre: true, assigned: true }, M3: { db: -14, pre: true, assigned: true }, MTX1: { db: -8, pre: false, assigned: true } }) });
 			rawSpecs.push({ name: "Elec Gtr", cat: "inst", sourceId: "electric_guitar_crunch", micId: "r121", gain: 22, phantom: false, hpf: true, hpfHz: 80, pan: -0.3, roleNote: "Electric guitar cab ribbon", sends: buildSends(busList, { M1: { db: -14, pre: true, assigned: true }, M3: { db: -10, pre: true, assigned: true } }) });
 			rawSpecs.push({ name: "Lead Vox", cat: "vox", sourceId: rng.pick(["vox_lead_tenor", "vox_lead_soprano"]), micId: rng.pick(voxPoolBand), gain: 28, phantom: false, hpf: true, hpfHz: 110, roleNote: "Lead vocalist handheld", sends: buildSends(busList, { M1: { db: -10, pre: true, assigned: true }, M2: { db: -14, pre: true, assigned: true }, M3: { db: -14, pre: true, assigned: true }, FX1: { db: -14, pre: false, assigned: true }, FX2: { db: -18, pre: false, assigned: true }, GRP2: { db: 0, pre: false, assigned: true }, MTX1: { db: -6, pre: false, assigned: true } }) });
-			rawSpecs.push({ name: "WalkIn", cat: "fx", sourceId: "warm_pad_amaj7", micId: "pzm_boundary", gain: 14, phantom: false, hpf: true, hpfHz: 40, fader: -12, mute: false, roleNote: "House break/walk-in music", sends: buildSends(busList, { MTX1: { db: -10, pre: false, assigned: true } }) });
+			rawSpecs.push({ name: "WalkIn", cat: "fx", sourceId: "warm_pad_amaj7", micId: "playback_stereo", inputType: "line", closedLoop: true, gain: 14, phantom: false, hpf: true, hpfHz: 40, fader: -12, mute: false, roleNote: "House break/walk-in music (closed-loop line)", sends: buildSends(busList, { MTX1: { db: -10, pre: false, assigned: true } }) });
 
 			var extrasBand = [
 				{ name: "BGV 1", cat: "vox", sourceId: rng.pick(voxSourcePool), micId: rng.pick(voxPoolBand), gain: 27, phantom: false, hpf: true, hpfHz: 115, pan: -0.25, roleNote: "Harmony vocal 1" },
-				{ name: "Keys", cat: "inst", sourceId: rng.pick(["keys_epiano", "piano_grand_chords"]), micId: "pzm_boundary", gain: 16, phantom: false, hpf: true, hpfHz: 60, pan: 0.25, roleNote: "Stage keys DI" },
+				{ name: "Keys", cat: "inst", sourceId: rng.pick(["keys_epiano", "piano_grand_chords"]), micId: "di_box", inputType: "di", closedLoop: true, gain: 16, phantom: false, hpf: true, hpfHz: 60, pan: 0.25, roleNote: "Stage keys DI (closed-loop)" },
 				{ name: "HiHat", cat: "drums", sourceId: "hihat_8ths", micId: "km184", gain: 26, phantom: true, hpf: true, hpfHz: 180, pan: -0.35, roleNote: "Hi-hat small diaphragm condenser" },
 				{ name: "Rack Tom", cat: "drums", sourceId: "tom_rack", micId: "e604", gain: 22, phantom: false, hpf: true, hpfHz: 70, pan: -0.18, roleNote: "Rack tom clip-on" },
 				{ name: "Floor Tom", cat: "drums", sourceId: "tom_floor", micId: "e604", gain: 22, phantom: false, hpf: true, hpfHz: 55, pan: 0.22, roleNote: "Floor tom clip-on" },
@@ -86950,10 +88177,10 @@ var SF = globalThis.SF = globalThis.SF || {};
 				{ name: "Ride / OH", cat: "drums", sourceId: "ride_cymbal", micId: "km184", gain: 28, phantom: true, hpf: true, hpfHz: 160, pan: 0.4, roleNote: "Overhead / ride condenser" },
 				{ name: "BGV 3", cat: "vox", sourceId: rng.pick(voxSourcePool), micId: rng.pick(voxPoolBand), gain: 27, phantom: false, hpf: true, hpfHz: 115, pan: -0.15, roleNote: "Harmony vocal 3" },
 				{ name: "Rhy Gtr", cat: "inst", sourceId: "electric_guitar_crunch", micId: "sm57", gain: 24, phantom: false, hpf: true, hpfHz: 85, pan: 0.35, roleNote: "Rhythm guitar cab" },
-				{ name: "Synth Pad", cat: "inst", sourceId: "warm_pad_amaj7", micId: "pzm_boundary", gain: 16, phantom: false, hpf: true, hpfHz: 60, roleNote: "Synth pad DI" },
+				{ name: "Synth Pad", cat: "inst", sourceId: "warm_pad_amaj7", micId: "di_box", inputType: "di", closedLoop: true, gain: 16, phantom: false, hpf: true, hpfHz: 60, roleNote: "Synth pad DI (closed-loop)" },
 				{ name: "Drum Bus", cat: "drums", sourceId: "drum_bus_groove", micId: "c414_cardioid", gain: 26, phantom: true, hpf: true, hpfHz: 60, roleNote: "Kit center condenser" },
 				{ name: "Brass", cat: "inst", sourceId: "brass_stab", micId: "md421", gain: 24, phantom: false, hpf: true, hpfHz: 100, roleNote: "Guest horn mic" },
-				{ name: "Sub Synth", cat: "bass", sourceId: "bass_sub_synth", micId: "pzm_boundary", gain: 14, phantom: false, hpf: true, hpfHz: 30, roleNote: "Synth bass sub DI" }
+				{ name: "Sub Synth", cat: "bass", sourceId: "bass_sub_synth", micId: "di_box", inputType: "di", closedLoop: true, gain: 14, phantom: false, hpf: true, hpfHz: 30, roleNote: "Synth bass sub DI (closed-loop)" }
 			];
 			for (var eb = 0; eb < extrasBand.length && rawSpecs.length < targetCount; eb++) {
 				var bItem = extrasBand[eb];
@@ -86973,11 +88200,11 @@ var SF = globalThis.SF = globalThis.SF || {};
 			rawSpecs.push({ name: "Bass", cat: "bass", sourceId: rng.pick(["bass_fingered", "bass_pick_rock"]), micId: "md421", gain: 24, phantom: false, hpf: true, hpfHz: 38, roleNote: "Festival bass rig", sends: buildSends(busList, { M2: { db: -10, pre: true, assigned: true }, GRP1: { db: 0, pre: false, assigned: true }, MTX1: { db: -6, pre: false, assigned: true }, MTX2: { db: -6, pre: false, assigned: true } }) });
 			rawSpecs.push({ name: "Lead Gtr", cat: "inst", sourceId: "electric_guitar_crunch", micId: "r121", gain: 22, phantom: false, hpf: true, hpfHz: 85, pan: -0.35, roleNote: "Mainstage lead guitar", sends: buildSends(busList, { M1: { db: -12, pre: true, assigned: true }, M3: { db: -10, pre: true, assigned: true }, GRP1: { db: 0, pre: false, assigned: true }, MTX2: { db: -6, pre: false, assigned: true } }) });
 			rawSpecs.push({ name: "Lead Vox", cat: "vox", sourceId: rng.pick(["vox_lead_tenor", "vox_lead_soprano"]), micId: rng.pick(voxPoolFest), gain: 28, phantom: false, hpf: true, hpfHz: 115, roleNote: "Headliner lead vocal", sends: buildSends(busList, { M1: { db: -10, pre: true, assigned: true }, M2: { db: -14, pre: true, assigned: true }, M3: { db: -12, pre: true, assigned: true }, FX1: { db: -12, pre: false, assigned: true }, FX2: { db: -16, pre: false, assigned: true }, GRP2: { db: 0, pre: false, assigned: true }, MTX1: { db: -4, pre: false, assigned: true }, MTX2: { db: -4, pre: false, assigned: true } }) });
-			rawSpecs.push({ name: "WalkIn", cat: "fx", sourceId: "warm_pad_amaj7", micId: "pzm_boundary", gain: 14, phantom: false, hpf: true, hpfHz: 40, fader: -12, mute: false, roleNote: "Changeover house music", sends: buildSends(busList, { MTX1: { db: -10, pre: false, assigned: true }, MTX2: { db: -10, pre: false, assigned: true } }) });
+			rawSpecs.push({ name: "WalkIn", cat: "fx", sourceId: "warm_pad_amaj7", micId: "playback_stereo", inputType: "line", closedLoop: true, gain: 14, phantom: false, hpf: true, hpfHz: 40, fader: -12, mute: false, roleNote: "Changeover house music (closed-loop line)", sends: buildSends(busList, { MTX1: { db: -10, pre: false, assigned: true }, MTX2: { db: -10, pre: false, assigned: true } }) });
 
 			var extrasFest = [
 				{ name: "Brass 1", cat: "inst", sourceId: "brass_stab", micId: "md421", gain: 24, phantom: false, hpf: true, hpfHz: 110, pan: 0.25, roleNote: "Horn section lead" },
-				{ name: "Keys", cat: "inst", sourceId: rng.pick(["keys_epiano", "piano_grand_chords"]), micId: "pzm_boundary", gain: 14, phantom: false, hpf: true, hpfHz: 60, pan: -0.25, roleNote: "Stage keys" },
+				{ name: "Keys", cat: "inst", sourceId: rng.pick(["keys_epiano", "piano_grand_chords"]), micId: "di_box", inputType: "di", closedLoop: true, gain: 14, phantom: false, hpf: true, hpfHz: 60, pan: -0.25, roleNote: "Stage keys DI (closed-loop)" },
 				{ name: "BGV 1", cat: "vox", sourceId: rng.pick(voxSourcePool), micId: rng.pick(voxPoolFest), gain: 27, phantom: false, hpf: true, hpfHz: 115, pan: -0.25, roleNote: "Stage left BGV" },
 				{ name: "HiHat", cat: "drums", sourceId: "hihat_8ths", micId: "km184", gain: 26, phantom: true, hpf: true, hpfHz: 180, pan: -0.35, roleNote: "Hi-hat condenser" },
 				{ name: "Rack Tom", cat: "drums", sourceId: "tom_rack", micId: "e604", gain: 22, phantom: false, hpf: true, hpfHz: 75, pan: -0.15, roleNote: "Rack tom" },
@@ -86989,7 +88216,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 				{ name: "Strings", cat: "inst", sourceId: "string_section", micId: "c414_cardioid", gain: 26, phantom: true, hpf: true, hpfHz: 100, roleNote: "Orchestral stem/pad" },
 				{ name: "BGV 3", cat: "vox", sourceId: rng.pick(voxSourcePool), micId: rng.pick(voxPoolFest), gain: 27, phantom: false, hpf: true, hpfHz: 115, roleNote: "Center BGV" },
 				{ name: "Brass 2", cat: "inst", sourceId: "brass_stab", micId: "sm57", gain: 24, phantom: false, hpf: true, hpfHz: 110, pan: 0.4, roleNote: "Horn section 2" },
-				{ name: "Stinger", cat: "fx", sourceId: "brass_stab", micId: "pzm_boundary", gain: 16, phantom: false, pad: true, hpf: true, hpfHz: 60, roleNote: "DJ changeover sting" }
+				{ name: "Stinger", cat: "fx", sourceId: "brass_stab", micId: "playback_stereo", inputType: "line", closedLoop: true, gain: 16, phantom: false, pad: true, hpf: true, hpfHz: 60, roleNote: "DJ changeover sting (closed-loop line)" }
 			];
 			for (var ef = 0; ef < extrasFest.length && rawSpecs.length < targetCount; ef++) {
 				var fItem = extrasFest[ef];
@@ -87009,23 +88236,23 @@ var SF = globalThis.SF = globalThis.SF || {};
 			rawSpecs.push({ name: "Lead Vox", cat: "vox", sourceId: "vox_lead_soprano", micId: rng.pick(["shure_mx153", "beta58a", "sm58"]), gain: 28, phantom: true, hpf: true, hpfHz: 115, roleNote: "Worship leader vocal", sends: buildSends(busList, { M1: { db: -12, pre: true, assigned: true }, M2: { db: -14, pre: true, assigned: true }, FX1: { db: -16, pre: false, assigned: true }, GRP1: { db: 0, pre: false, assigned: true }, MTX1: { db: -6, pre: false, assigned: true }, MTX2: { db: -4, pre: false, assigned: true } }) });
 			rawSpecs.push({ name: "Choir", cat: "vox", sourceId: "vox_choir_ensemble", micId: "c414_cardioid", gain: 30, phantom: true, hpf: true, hpfHz: 120, roleNote: "Sanctuary choir overhead", sends: buildSends(busList, { FX1: { db: -18, pre: false, assigned: true }, GRP1: { db: 0, pre: false, assigned: true }, MTX1: { db: -8, pre: false, assigned: true }, MTX2: { db: -6, pre: false, assigned: true } }) });
 			rawSpecs.push({ name: "Room Amb", cat: "vox", sourceId: "vox_choir_ensemble", micId: "c414_omni", gain: 32, phantom: true, hpf: true, hpfHz: 130, lrAssign: false, isRoomAmb: true, roleNote: "Broadcast-only sanctuary room mic (OFF in PA)", sends: buildSends(busList, { MTX2: { db: -6, pre: false, assigned: true } }) });
-			rawSpecs.push({ name: "WalkIn", cat: "fx", sourceId: "warm_pad_amaj7", micId: "pzm_boundary", gain: 14, phantom: false, hpf: true, hpfHz: 40, fader: -12, mute: false, roleNote: "Prelude / walk-in pad bed", sends: buildSends(busList, { MTX1: { db: -12, pre: false, assigned: true }, MTX2: { db: -10, pre: false, assigned: true } }) });
+			rawSpecs.push({ name: "WalkIn", cat: "fx", sourceId: "warm_pad_amaj7", micId: "playback_stereo", inputType: "line", closedLoop: true, gain: 14, phantom: false, hpf: true, hpfHz: 40, fader: -12, mute: false, roleNote: "Prelude / walk-in pad bed (closed-loop line)", sends: buildSends(busList, { MTX1: { db: -12, pre: false, assigned: true }, MTX2: { db: -10, pre: false, assigned: true } }) });
 
 			var extrasWor = [
 				{ name: "Ac Gtr", cat: "inst", sourceId: "acoustic_guitar_strum", micId: "km184", gain: 24, phantom: true, hpf: true, hpfHz: 100, pan: -0.25, roleNote: "Acoustic guitar" },
 				{ name: "Piano", cat: "inst", sourceId: "piano_grand_chords", micId: "c414_cardioid", gain: 22, phantom: true, hpf: true, hpfHz: 60, pan: 0.25, roleNote: "Sanctuary piano" },
-				{ name: "Bass", cat: "bass", sourceId: "bass_fingered", micId: "sm7b", gain: 24, phantom: false, hpf: true, hpfHz: 40, roleNote: "Worship bass DI" },
+				{ name: "Bass", cat: "bass", sourceId: "bass_fingered", micId: "di_box", inputType: "di", closedLoop: true, gain: 24, phantom: false, hpf: true, hpfHz: 40, roleNote: "Worship bass DI (closed-loop)" },
 				{ name: "Kick", cat: "drums", sourceId: "kick_punch", micId: "beta52a", gain: 20, phantom: false, hpf: true, hpfHz: 35, roleNote: "Cajon / kick mic" },
 				{ name: "Snare", cat: "drums", sourceId: "snare_studio", micId: "sm57", gain: 22, phantom: false, hpf: true, hpfHz: 95, roleNote: "Snare mic" },
 				{ name: "BGV 1", cat: "vox", sourceId: "vox_lead_tenor", micId: rng.pick(wLavPool), gain: 26, phantom: true, hpf: true, hpfHz: 115, pan: -0.2, roleNote: "Harmony vocalist 1" },
 				{ name: "BGV 2", cat: "vox", sourceId: "vox_lead_soprano", micId: rng.pick(wLavPool), gain: 26, phantom: true, hpf: true, hpfHz: 120, pan: 0.2, roleNote: "Harmony vocalist 2" },
-				{ name: "Pad Keys", cat: "inst", sourceId: "warm_pad_amaj7", micId: "pzm_boundary", gain: 14, phantom: false, hpf: true, hpfHz: 60, roleNote: "Atmospheric pad keys" },
+				{ name: "Pad Keys", cat: "inst", sourceId: "warm_pad_amaj7", micId: "di_box", inputType: "di", closedLoop: true, gain: 14, phantom: false, hpf: true, hpfHz: 60, roleNote: "Atmospheric pad keys DI (closed-loop)" },
 				{ name: "Strings", cat: "inst", sourceId: "string_section", micId: "km184", gain: 26, phantom: true, hpf: true, hpfHz: 100, roleNote: "Violin / strings" },
 				{ name: "Host Lav", cat: "vox", sourceId: "vox_baritone_spoken", micId: rng.pick(wLavPool), gain: 25, phantom: true, hpf: true, hpfHz: 110, roleNote: "Announcements lavalier" },
 				{ name: "Choir R", cat: "vox", sourceId: "vox_choir_ensemble", micId: "c414_cardioid", gain: 30, phantom: true, hpf: true, hpfHz: 120, pan: 0.35, roleNote: "Choir right condenser" },
 				{ name: "Elec Gtr", cat: "inst", sourceId: "electric_guitar_crunch", micId: "r121", gain: 20, phantom: false, hpf: true, hpfHz: 85, pan: 0.3, roleNote: "Ambient electric guitar" },
 				{ name: "Drum Bus", cat: "drums", sourceId: "drum_bus_groove", micId: "c414_cardioid", gain: 24, phantom: true, hpf: true, hpfHz: 70, roleNote: "Kit ambient condenser" },
-				{ name: "Organ/EP", cat: "inst", sourceId: "keys_epiano", micId: "pzm_boundary", gain: 14, phantom: false, hpf: true, hpfHz: 50, roleNote: "Electric piano / organ DI" }
+				{ name: "Organ/EP", cat: "inst", sourceId: "keys_epiano", micId: "di_box", inputType: "di", closedLoop: true, gain: 14, phantom: false, hpf: true, hpfHz: 50, roleNote: "Electric piano / organ DI (closed-loop)" }
 			];
 			for (var ew = 0; ew < extrasWor.length && rawSpecs.length < targetCount; ew++) {
 				var wItem = extrasWor[ew];
@@ -87044,7 +88271,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			rawSpecs.push({ name: "Grand Pno", cat: "inst", sourceId: "piano_grand_chords", micId: "c414_cardioid", gain: 24, phantom: true, hpf: true, hpfHz: 55, pan: 0.2, roleNote: "Concert grand piano", sends: buildSends(busList, { M2: { db: -14, pre: true, assigned: true }, FX1: { db: -16, pre: false, assigned: true }, GRP1: { db: 0, pre: false, assigned: true }, MTX2: { db: -4, pre: false, assigned: true } }) });
 			rawSpecs.push({ name: "Upright Bs", cat: "bass", sourceId: "upright_pizz", micId: "md421", gain: 26, phantom: false, hpf: true, hpfHz: 40, roleNote: "Double bass pizzicato", sends: buildSends(busList, { M2: { db: -12, pre: true, assigned: true }, MTX2: { db: -4, pre: false, assigned: true } }) });
 			rawSpecs.push({ name: "Strings", cat: "inst", sourceId: "string_section", micId: "km184", gain: 28, phantom: true, hpf: true, hpfHz: 110, pan: 0.35, roleNote: "Chamber string section", sends: buildSends(busList, { FX1: { db: -14, pre: false, assigned: true }, GRP1: { db: 0, pre: false, assigned: true }, MTX2: { db: -4, pre: false, assigned: true } }) });
-			rawSpecs.push({ name: "WalkIn", cat: "fx", sourceId: "warm_pad_amaj7", micId: "pzm_boundary", gain: 14, phantom: false, hpf: true, hpfHz: 40, fader: -12, mute: false, roleNote: "Theater house walk-in bed", sends: buildSends(busList, { MTX1: { db: -12, pre: false, assigned: true }, MTX2: { db: -12, pre: false, assigned: true } }) });
+			rawSpecs.push({ name: "WalkIn", cat: "fx", sourceId: "warm_pad_amaj7", micId: "playback_stereo", inputType: "line", closedLoop: true, gain: 14, phantom: false, hpf: true, hpfHz: 40, fader: -12, mute: false, roleNote: "Theater house walk-in bed (closed-loop line)", sends: buildSends(busList, { MTX1: { db: -12, pre: false, assigned: true }, MTX2: { db: -12, pre: false, assigned: true } }) });
 
 			var extrasAc = [
 				{ name: "Host Vox", cat: "vox", sourceId: "vox_baritone_spoken", micId: rng.pick(aVoxPool), gain: 26, phantom: true, hpf: true, hpfHz: 115, roleNote: "Narrator / host mic" },
@@ -87054,13 +88281,13 @@ var SF = globalThis.SF = globalThis.SF || {};
 				{ name: "Cello", cat: "inst", sourceId: "string_section", micId: "r121", gain: 26, phantom: false, hpf: true, hpfHz: 60, pan: 0.15, roleNote: "Solo cello ribbon mic" },
 				{ name: "Ac Gtr 2", cat: "inst", sourceId: "acoustic_guitar_strum", micId: "c414_cardioid", gain: 26, phantom: true, hpf: true, hpfHz: 95, pan: -0.35, roleNote: "Second acoustic guitar" },
 				{ name: "Choir", cat: "vox", sourceId: "vox_choir_ensemble", micId: "u87_cardioid", gain: 28, phantom: true, hpf: true, hpfHz: 110, roleNote: "Chamber ensemble vocal" },
-				{ name: "EP Keys", cat: "inst", sourceId: "keys_epiano", micId: "pzm_boundary", gain: 14, phantom: false, hpf: true, hpfHz: 50, roleNote: "Stage electric piano" },
+				{ name: "EP Keys", cat: "inst", sourceId: "keys_epiano", micId: "di_box", inputType: "di", closedLoop: true, gain: 14, phantom: false, hpf: true, hpfHz: 50, roleNote: "Stage electric piano DI (closed-loop)" },
 				{ name: "Brush Snr", cat: "drums", sourceId: "snare_piccolo", micId: "sm57", gain: 24, phantom: false, hpf: true, hpfHz: 100, roleNote: "Brush snare" },
 				{ name: "Perc Ride", cat: "drums", sourceId: "ride_cymbal", micId: "km184", gain: 26, phantom: true, hpf: true, hpfHz: 160, roleNote: "Hand percussion / ride" },
 				{ name: "Horn Solo", cat: "inst", sourceId: "brass_stab", micId: "md421", gain: 24, phantom: false, hpf: true, hpfHz: 110, roleNote: "Guest brass soloist" },
 				{ name: "Guest Vox", cat: "vox", sourceId: "vox_lead_tenor", micId: "sm58", gain: 26, phantom: false, hpf: true, hpfHz: 110, roleNote: "Guest handheld vocal" },
 				{ name: "Room R", cat: "vox", sourceId: "vox_choir_ensemble", micId: "c414_omni", gain: 30, phantom: true, hpf: true, hpfHz: 120, lrAssign: false, isRoomAmb: true, roleNote: "Archival hall right (OFF in PA)" },
-				{ name: "Pad Bed", cat: "fx", sourceId: "warm_pad_amaj7", micId: "pzm_boundary", gain: 12, phantom: false, hpf: true, hpfHz: 40, roleNote: "Intermission pad" }
+				{ name: "Pad Bed", cat: "fx", sourceId: "warm_pad_amaj7", micId: "playback_stereo", inputType: "line", closedLoop: true, gain: 12, phantom: false, hpf: true, hpfHz: 40, roleNote: "Intermission pad (closed-loop line)" }
 			];
 			for (var ea = 0; ea < extrasAc.length && rawSpecs.length < targetCount; ea++) {
 				var aItem = extrasAc[ea];
@@ -87100,7 +88327,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			drums: "sm57",
 			bass: "sm7b",
 			inst: "km184",
-			fx: "pzm_boundary"
+			fx: "playback_stereo"
 		};
 		var presentBuses = (rig && rig.speakers && Array.isArray(rig.speakers.presentBuses)) ? rig.speakers.presentBuses : [];
 		var busSet = { LR: true, M1: true, MTX1: true };
@@ -87136,7 +88363,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			seenCh[it.ch] = true;
 			var cat = (it.cat === "vox" || it.cat === "drums" || it.cat === "bass" || it.cat === "inst" || it.cat === "fx") ? it.cat : "inst";
 			var srcId = getValidSourceId(it.sourceId, fallbackSrcByRole[cat]);
-			var micId = getValidMicId(it.micId, fallbackMicByRole[cat]);
+			var micId = getValidMicId(it.micId, cat === "fx" ? "pzm_boundary" : fallbackMicByRole[cat]);
 			var xFrac = items.length <= 1 ? 0 : ((inputs.length / (items.length - 1)) * 2 - 1);
 			var stagePos = (it.stagePos && isFiniteNum(it.stagePos.x)) ? deepClone(it.stagePos) : {
 				x: round1(xFrac * stageGeo.halfSpanX),
@@ -87147,7 +88374,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 			if (seenBus.M1 && cat !== "fx") sends.M1 = { db: -16, pre: true, assigned: true };
 			if (seenBus.FX1 && cat === "vox") sends.FX1 = { db: -18, pre: false, assigned: true };
 			if (seenBus.MTX1) sends.MTX1 = { db: -6, pre: false, assigned: true };
-			inputs.push({
+			var rigInp = {
 				ch: it.ch,
 				name: String(it.name || ("Ch " + (it.ch + 1))),
 				cat: cat,
@@ -87166,7 +88393,13 @@ var SF = globalThis.SF = globalThis.SF || {};
 				stagePos: stagePos,
 				roleNote: String(it.sourceName || it.name || ("Rig Ch " + (it.ch + 1))),
 				sends: sends
-			});
+			};
+			var isClosedIt = Boolean(it.closedLoop === true || it.inputType === "line" || it.inputType === "di" || micId === "direct_line" || micId === "di_box" || micId === "playback_stereo");
+			if (it.inputType) rigInp.inputType = it.inputType;
+			else if (isClosedIt) rigInp.inputType = micId === "di_box" ? "di" : "line";
+			if (typeof it.closedLoop === "boolean") rigInp.closedLoop = it.closedLoop;
+			else if (isClosedIt) rigInp.closedLoop = true;
+			inputs.push(rigInp);
 		}
 		if (inputs.length === 0) return null;
 		return { inputs: inputs, outputs: outputs };
@@ -87890,7 +89123,11 @@ var SF = globalThis.SF = globalThis.SF || {};
 		".sf-show-btn-proc{background:#23173A;border-color:#8B5CF6;color:#DDD6FE}",
 		".sf-show-btn-proc:hover:not(:disabled){background:#312052;border-color:#A78BFA;color:#F5F3FF}",
 		".sf-show-proc-notice{font-size:11px;border-radius:6px;padding:6px 10px;border:1px solid rgba(139,92,246,.35);background:rgba(17,12,30,.75);color:#DDD6FE}",
-		".sf-show-proc-notice.is-err{border-color:rgba(229,57,53,.5);background:rgba(45,14,18,.75);color:#FECACA}"
+		".sf-show-proc-notice.is-err{border-color:rgba(229,57,53,.5);background:rgba(45,14,18,.75);color:#FECACA}",
+		".sf-show-countdown-banner{background:linear-gradient(90deg,rgba(245,158,11,.18),rgba(15,23,34,.96));border:1px solid rgba(245,158,11,.68);border-radius:10px;padding:10px 12px;box-shadow:0 0 0 2px rgba(245,158,11,.14)}",
+		".sf-show-countdown-banner.is-go{background:linear-gradient(90deg,rgba(16,185,129,.22),rgba(15,23,34,.96));border-color:#10B981;box-shadow:0 0 0 2px rgba(16,185,129,.2)}",
+		".sf-show-countdown-num{display:inline-flex;align-items:center;justify-content:center;min-width:44px;height:44px;padding:0 8px;border-radius:999px;border:2px solid #F59E0B;background:rgba(245,158,11,.18);color:#FEF3C7;font-size:20px;font-weight:900;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}",
+		".sf-show-countdown-num.is-go{border-color:#10B981;background:rgba(16,185,129,.24);color:#A7F3D0;font-size:16px}"
 	].join("\n");
 
 	if (typeof ns.injectCss === "function") {
@@ -89500,6 +90737,60 @@ var SF = globalThis.SF = globalThis.SF || {};
 										"Restart"
 									]
 								}),
+								(function () {
+									var manualMixMode = (typeof runState.manualMixMode === "boolean") ? runState.manualMixMode : true;
+									var cdCfg = runState.countdownConfig || { enabled: true, seconds: 3, audioEnabled: true, voiceEnabled: false };
+									var cdEnabled = cdCfg.enabled !== false;
+									var cdSeconds = Number(cdCfg.seconds) || 3;
+									var cdAudio = cdCfg.audioEnabled !== false;
+									return import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, {
+										children: [
+											import_jsx_runtime.jsxs("button", {
+												type: "button",
+												"data-testid": "show-manual-mix-toggle",
+												"aria-pressed": manualMixMode,
+												onClick: function () {
+													if (typeof runner.setManualMixMode === "function") runner.setManualMixMode(!manualMixMode);
+												},
+												className: "sf-show-toggle" + (manualMixMode ? " is-on" : ""),
+												title: "When ON, phase/cue transitions leave faders & mutes under your manual control while the Narrator coaches each move",
+												children: [
+													renderLucide("SlidersVertical", "w-3.5 h-3.5"),
+													manualMixMode ? "Manual Faders" : "Auto Faders"
+												]
+											}),
+											import_jsx_runtime.jsx("button", {
+												type: "button",
+												"data-testid": "show-countdown-toggle",
+												onClick: function () {
+													if (typeof runner.setPhaseCountdownConfig !== "function") return;
+													if (!cdEnabled) runner.setPhaseCountdownConfig({ enabled: true, seconds: 3 });
+													else if (cdSeconds <= 3) runner.setPhaseCountdownConfig({ enabled: true, seconds: 5 });
+													else runner.setPhaseCountdownConfig({ enabled: false });
+												},
+												className: "sf-show-toggle" + (cdEnabled ? " is-on" : ""),
+												title: "Cycle phase transition countdown (3s / 5s / Off)",
+												children: "Countdown: " + (cdEnabled ? (cdSeconds + "s") : "Off")
+											}),
+											import_jsx_runtime.jsxs("button", {
+												type: "button",
+												"data-testid": "show-countdown-audio-toggle",
+												"aria-pressed": cdAudio,
+												onClick: function () {
+													if (typeof runner.setPhaseCountdownConfig === "function") {
+														runner.setPhaseCountdownConfig({ audioEnabled: !cdAudio });
+													}
+												},
+												className: "sf-show-toggle" + (cdAudio ? " is-on" : ""),
+												title: "Toggle audible countdown cue pips & GO chime",
+												children: [
+													renderLucide(cdAudio ? "Volume2" : "VolumeX", "w-3.5 h-3.5"),
+													"Audio Cue"
+												]
+											})
+										]
+									});
+								})(),
 								import_jsx_runtime.jsxs("div", {
 									className: "flex flex-wrap items-center gap-3 ml-auto sf-show-mono text-xs",
 									children: [
@@ -89534,6 +90825,68 @@ var SF = globalThis.SF = globalThis.SF || {};
 								})
 							]
 						}),
+						(function () {
+							var pc = runState.phaseCountdown || null;
+							if (!pc || !pc.active) return null;
+							var isGo = Boolean(pc.isGo || Number(pc.secondsLeft) <= 0);
+							var steps = Array.isArray(pc.prepSteps) ? pc.prepSteps : [];
+							var fromLbl = phaseLabel(pc.fromPhase || phase);
+							var toLbl = pc.toPhaseLabel || phaseLabel(pc.toPhase);
+							return import_jsx_runtime.jsxs("div", {
+								"data-testid": "show-phase-countdown",
+								className: "sf-show-countdown-banner flex flex-wrap items-center justify-between gap-3" + (isGo ? " is-go" : ""),
+								children: [
+									import_jsx_runtime.jsxs("div", {
+										className: "flex items-center gap-3 min-w-0 flex-1",
+										children: [
+											import_jsx_runtime.jsx("div", {
+												className: "sf-show-countdown-num shrink-0" + (isGo ? " is-go" : ""),
+												children: isGo ? "GO!" : String(Math.max(1, Math.ceil(Number(pc.secondsLeft) || 1)))
+											}),
+											import_jsx_runtime.jsxs("div", {
+												className: "flex flex-col gap-1 min-w-0",
+												children: [
+													import_jsx_runtime.jsx("div", {
+														className: "text-[11px] font-bold uppercase tracking-wider text-[#FDE68A]",
+														children: fromLbl + " → " + toLbl
+													}),
+													(pc.narratorPrep || pc.prepSummary) && import_jsx_runtime.jsx("div", {
+														className: "text-xs text-[#E0F2FE] leading-snug",
+														children: pc.narratorPrep || pc.prepSummary
+													}),
+													steps.length > 0 && import_jsx_runtime.jsx("div", {
+														className: "flex flex-wrap gap-1",
+														children: steps.slice(0, 6).map(function (st, si) {
+															return import_jsx_runtime.jsx("span", {
+																className: "sf-show-pill sf-show-pill-amber sf-show-mono",
+																children: (st && st.text) ? st.text : String(st || "")
+															}, si);
+														})
+													})
+												]
+											})
+										]
+									}),
+									import_jsx_runtime.jsxs("div", {
+										className: "flex items-center gap-2 shrink-0",
+										children: [
+											import_jsx_runtime.jsx("button", {
+												type: "button",
+												onClick: function () { if (typeof runner.skipCountdown === "function") runner.skipCountdown(); },
+												className: "sf-show-btn sf-show-btn-go",
+												children: "GO Now"
+											}),
+											import_jsx_runtime.jsx("button", {
+												type: "button",
+												onClick: function () { if (typeof runner.cancelCountdown === "function") runner.cancelCountdown(); },
+												className: "sf-show-btn",
+												children: "Cancel"
+											})
+										]
+									})
+								]
+							});
+						})(),
 						import_jsx_runtime.jsxs("div", {
 							"data-testid": "show-softkey-legend",
 							className: "sf-show-inset flex flex-wrap items-center gap-1.5 text-[11px]",
@@ -90464,6 +91817,8 @@ var SF = globalThis.SF = globalThis.SF || {};
 			setMinimized(!minimized);
 		};
 
+		var isFullscreenShow = Boolean(ns.getCtx && ns.getCtx() && ns.getCtx().flow && ns.getCtx().flow.fullscreenShow);
+
 		return import_jsx_runtime.jsxs("div", {
 			className: "flex items-center gap-2",
 			children: [
@@ -90474,7 +91829,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 						"LV " + (rpg.level || 1) + " · " + (rpg.xpEarned || 0) + " XP"
 					]
 				}),
-				import_jsx_runtime.jsxs("div", {
+				!isFullscreenShow && import_jsx_runtime.jsxs("div", {
 					"data-testid": "rpg-objective-popup",
 					className: "sf-rpg-overlay flex flex-col gap-2",
 					children: [

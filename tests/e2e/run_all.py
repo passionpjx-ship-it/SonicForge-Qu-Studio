@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-SonicForge Qu Studio v3.0 — Comprehensive Headless Chromium + WebAudio E2E Suite.
+SonicForge Qu Studio v3.1 — Comprehensive Headless Chromium + WebAudio E2E Suite.
 
 Runs against an isolated server instance spawned on an ephemeral TCP port with a
 temporary --data-dir and scratch TMPDIR so running daemons on ports 3000 / 51325
@@ -21,10 +21,12 @@ Checks:
  12. v2.8 6-Step Flow Wizard, 3D Drag & Drop, Fullscreen Show Lock, SoftKey Phase Control, FP Processing Rect & 1:1 dB Gain
  13. v2.9 Procedural Show & Scenario Generator (Show tab & 3D Venue HUD)
  14. v3.0 Preamp Gain/Wall-Reflection Feedback Physics, Side-by-Side FP Qu-24 Mini Mixer Screen, Auto-Select & DAW Strip SEL
+ 15. v3.1 Closed-Loop Line/DI Feedback Immunity, FOH Objectives Pop-Up (Windowed + Fullscreen), Phase Countdown & Manual-Fader Narrator Cues
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import io
 import json
 import math
@@ -196,6 +198,30 @@ def parse_xp(xp_text: str) -> int:
     if not m:
         raise AssertionError(f"Could not parse XP from text: {xp_text!r}")
     return int(m.group(1))
+
+
+@contextmanager
+def without_phase_countdown(page: Any):
+    """Temporarily disable the browser-default 3s phase countdown for rapid phase-step assertions."""
+    page.evaluate(
+        """() => {
+            const r = window.SF && window.SF.show && window.SF.show.getRunner && window.SF.show.getRunner();
+            if (r && typeof r.setPhaseCountdownConfig === "function") {
+                r.setPhaseCountdownConfig({ enabled: false });
+            }
+        }"""
+    )
+    try:
+        yield
+    finally:
+        page.evaluate(
+            """() => {
+                const r = window.SF && window.SF.show && window.SF.show.getRunner && window.SF.show.getRunner();
+                if (r && typeof r.setPhaseCountdownConfig === "function") {
+                    r.setPhaseCountdownConfig({ enabled: true, seconds: 3 });
+                }
+            }"""
+        )
 
 
 class ErrorCollector:
@@ -2119,31 +2145,32 @@ def _check_venue3d_show_immersion(page: Any) -> Dict[str, Any]:
 
 
 def check_9_show_templates_run_of_show(page: Any, base_url: str) -> Dict[str, Any]:
-    corp = _run_show_template_e2e(
-        page,
-        base_url,
-        tpl_id="corporate_conference",
-        expected_in=12,
-        expected_out=10,
-        expected_cues=10,
-        expected_sc_limit_sec=75,
-        expected_mics=["shure_mx412d", "shure_mx150", "shure_mx153", "shure_wl185", "shure_wl184", "shure_tl47", "shure_wl93"],
-        use_direct_mic_pill=True,
-    )
-    music = _run_show_template_e2e(
-        page,
-        base_url,
-        tpl_id="music_performance",
-        expected_in=16,
-        expected_out=13,
-        expected_cues=10,
-        expected_sc_limit_sec=90,
-        expected_mics=None,
-        use_direct_mic_pill=False,
-    )
-    ambience = _check_ambience_dsp_and_controls(page)
-    custom_rig = _check_rig_audit_and_build_from_rig(page, base_url)
-    venue3d_hud = _check_venue3d_show_immersion(page)
+    with without_phase_countdown(page):
+        corp = _run_show_template_e2e(
+            page,
+            base_url,
+            tpl_id="corporate_conference",
+            expected_in=12,
+            expected_out=10,
+            expected_cues=10,
+            expected_sc_limit_sec=75,
+            expected_mics=["shure_mx412d", "shure_mx150", "shure_mx153", "shure_wl185", "shure_wl184", "shure_tl47", "shure_wl93"],
+            use_direct_mic_pill=True,
+        )
+        music = _run_show_template_e2e(
+            page,
+            base_url,
+            tpl_id="music_performance",
+            expected_in=16,
+            expected_out=13,
+            expected_cues=10,
+            expected_sc_limit_sec=90,
+            expected_mics=None,
+            use_direct_mic_pill=False,
+        )
+        ambience = _check_ambience_dsp_and_controls(page)
+        custom_rig = _check_rig_audit_and_build_from_rig(page, base_url)
+        venue3d_hud = _check_venue3d_show_immersion(page)
     return {
         "corporate_conference": corp,
         "music_performance": music,
@@ -2372,35 +2399,36 @@ def check_12_v28_wave15(page: Any) -> Dict[str, Any]:
         page.locator(f'[data-testid="venue-softkey-{sk_idx}"]').wait_for(state="visible", timeout=5000)
 
     # Load corporate_conference and start so runner enters phase === "placement"
-    page.evaluate(
-        """() => {
-            const r = window.SF.show.getRunner();
-            r.load("corporate_conference");
-            r.go();
-        }"""
-    )
-    page.wait_for_timeout(150)
-    phase_init = page.evaluate("() => window.SF.show.getRunner().getState().phase")
-    assert phase_init == "placement", f"Expected initial phase 'placement', got {phase_init!r}"
-
-    phases_seen = [phase_init]
-    for exp_phase in ("soundcheck", "doors", "show"):
-        page.locator('[data-testid="venue-softkey-2"]').click()
+    with without_phase_countdown(page):
+        page.evaluate(
+            """() => {
+                const r = window.SF.show.getRunner();
+                r.load("corporate_conference");
+                r.go();
+            }"""
+        )
         page.wait_for_timeout(150)
-        cur_phase = page.evaluate("() => window.SF.show.getRunner().getState().phase")
-        assert cur_phase == exp_phase, f"Expected SK2 Next Phase -> {exp_phase!r}, got {cur_phase!r}"
-        phases_seen.append(cur_phase)
+        phase_init = page.evaluate("() => window.SF.show.getRunner().getState().phase")
+        assert phase_init == "placement", f"Expected initial phase 'placement', got {phase_init!r}"
 
-    # Bus emit show:softkey -> outro, and toggle_fullscreen via applyControl
-    page.evaluate(
-        """() => {
-            window.SF.bus.emit("show:softkey", { control: "softkey", key: 2, action: "next_phase", pressed: true });
-        }"""
-    )
-    page.wait_for_timeout(150)
-    phase_bus = page.evaluate("() => window.SF.show.getRunner().getState().phase")
-    assert phase_bus == "outro", f"Expected SF.bus.emit('show:softkey') next_phase -> 'outro', got {phase_bus!r}"
-    phases_seen.append(phase_bus)
+        phases_seen = [phase_init]
+        for exp_phase in ("soundcheck", "doors", "show"):
+            page.locator('[data-testid="venue-softkey-2"]').click()
+            page.wait_for_timeout(150)
+            cur_phase = page.evaluate("() => window.SF.show.getRunner().getState().phase")
+            assert cur_phase == exp_phase, f"Expected SK2 Next Phase -> {exp_phase!r}, got {cur_phase!r}"
+            phases_seen.append(cur_phase)
+
+        # Bus emit show:softkey -> outro, and toggle_fullscreen via applyControl
+        page.evaluate(
+            """() => {
+                window.SF.bus.emit("show:softkey", { control: "softkey", key: 2, action: "next_phase", pressed: true });
+            }"""
+        )
+        page.wait_for_timeout(150)
+        phase_bus = page.evaluate("() => window.SF.show.getRunner().getState().phase")
+        assert phase_bus == "outro", f"Expected SF.bus.emit('show:softkey') next_phase -> 'outro', got {phase_bus!r}"
+        phases_seen.append(phase_bus)
 
     page.evaluate(
         """() => {
@@ -2790,6 +2818,289 @@ def check_14_v30_gain_feedback_fp_screen(page: Any, errors: ErrorCollector, dial
     }
 
 
+def check_15_v31_closed_loop_foh_countdown_manual(
+    page: Any,
+    errors: ErrorCollector,
+    dialogs: List[str],
+) -> Dict[str, Any]:
+    # Load corporate_conference first so SF.patch includes CH 01..12 (incl. CH 04 sm58 & CH 11 Laptop direct_line)
+    page.evaluate(
+        """() => {
+            window.scrollTo(0, 0);
+            const r = window.SF && window.SF.show && window.SF.show.getRunner && window.SF.show.getRunner();
+            if (r && r.load) r.load("corporate_conference");
+        }"""
+    )
+    page.wait_for_timeout(180)
+
+    # 1. Closed-Loop Laptop/DI Feedback Immunity (concrete_bare room, all 6 surfaces)
+    cl_res = page.evaluate(
+        """() => {
+            const A = window.SF.acoustics;
+            if (!A || typeof A.computeAcousticsV2 !== "function" || typeof A.isClosedLoopInput !== "function") {
+                throw new Error("SF.acoustics closed-loop APIs missing");
+            }
+            const room = {
+                ...A.ROOM_PRESETS.club,
+                surfaces: {
+                    floor: "concrete_bare",
+                    ceiling: "concrete_bare",
+                    front: "concrete_bare",
+                    back: "concrete_bare",
+                    left: "concrete_bare",
+                    right: "concrete_bare",
+                },
+            };
+            const makeStrips = (withLaptop, withSm58) => Array.from({ length: 24 }, (_, i) => {
+                if (i === 10 && withLaptop) {
+                    return {
+                        id: 10,
+                        name: "Laptop",
+                        micId: "direct_line",
+                        inputType: "line",
+                        closedLoop: true,
+                        mute: false,
+                        fader: 10,
+                        gain: 60,
+                        pad: false,
+                        lrAssign: true,
+                        sends: { M1: 10 },
+                        mixAssigns: { M1: true },
+                        mixPrePost: { M1: true },
+                        hpf: false,
+                        peqEnabled: false,
+                        peqBands: [],
+                    };
+                }
+                if (i === 3 && withSm58) {
+                    return {
+                        id: 3,
+                        name: "CH 04",
+                        micId: "sm58",
+                        mute: false,
+                        fader: 0,
+                        gain: 52,
+                        pad: false,
+                        lrAssign: true,
+                        sends: { M1: -10 },
+                        mixAssigns: { M1: true },
+                        mixPrePost: { M1: true },
+                        hpf: false,
+                        peqEnabled: false,
+                        peqBands: [],
+                    };
+                }
+                return {
+                    id: i,
+                    name: `CH ${i + 1}`,
+                    mute: true,
+                    fader: -60,
+                    gain: 28,
+                    pad: false,
+                    lrAssign: true,
+                    sends: { M1: -60 },
+                    mixAssigns: { M1: true },
+                    mixPrePost: { M1: true },
+                };
+            });
+            const busMasters = {
+                LR: { mute: false, fader: 0, geqEnabled: false, geqCuts: {} },
+                M1: { mute: false, fader: 0, geqEnabled: false, geqCuts: {} },
+            };
+            const evalCase = (withLaptop, withSm58) => {
+                const strips = makeStrips(withLaptop, withSm58);
+                const scene = A.createDefaultAcousticScene(room, strips);
+                if (scene.mics && scene.mics[10]) {
+                    scene.mics[10] = {
+                        ...scene.mics[10],
+                        stripId: 10,
+                        micId: "direct_line",
+                        acousticPickup: false,
+                    };
+                }
+                if (scene.mics && scene.mics[3]) {
+                    scene.mics[3] = {
+                        ...scene.mics[3],
+                        stripId: 3,
+                        micId: "sm58",
+                    };
+                }
+                const m = A.computeAcousticsV2({ scene, strips, busMasters, ringDrillActive: false });
+                const pm10 = (m.perMic && (m.perMic.find(p => p && p.stripId === 10) || m.perMic[10])) || null;
+                return {
+                    ringAlert: m.ringAlert,
+                    entryCount: (m.feedbackMatrix && m.feedbackMatrix.entries || []).length,
+                    laptopEntries: (m.feedbackMatrix && m.feedbackMatrix.entries || []).filter(e => e.stripId === 10).length,
+                    nom: m.feedbackMatrix ? m.feedbackMatrix.nom : null,
+                    pm10ClosedLoop: Boolean(pm10 && pm10.closedLoop),
+                    pm10FeedbackImmune: Boolean(pm10 && pm10.feedbackImmune),
+                    worstLoopDb: m.feedbackMatrix ? m.feedbackMatrix.worstLoopDb : null,
+                };
+            };
+            return {
+                isDirectLineClosed: A.isClosedLoopInput("direct_line"),
+                isSm58Closed: A.isClosedLoopInput("sm58"),
+                laptopOnly: evalCase(true, false),
+                sm58Only: evalCase(false, true),
+                both: evalCase(true, true),
+            };
+        }"""
+    )
+    assert cl_res["isDirectLineClosed"] is True and cl_res["isSm58Closed"] is False, cl_res
+    lap = cl_res["laptopOnly"]
+    sm = cl_res["sm58Only"]
+    both = cl_res["both"]
+    assert lap["ringAlert"] is False, f"Expected direct_line Laptop ringAlert === false, got {lap}"
+    assert lap["entryCount"] == 0, f"Expected 0 feedback entries for direct_line Laptop, got {lap}"
+    assert lap["pm10ClosedLoop"] is True and lap["pm10FeedbackImmune"] is True, (
+        f"Expected perMic[10] closedLoop & feedbackImmune true, got {lap}"
+    )
+    assert sm["ringAlert"] is True, f"Expected sm58 vocal mic ringAlert === true, got {sm}"
+    assert both["nom"] == sm["nom"] and both["laptopEntries"] == 0, (
+        f"Expected closed-loop Laptop excluded from NOM and feedback entries: sm58={sm}, both={both}"
+    )
+
+    # 2. FOH Objectives Pop-Up (Windowed + Fullscreen) & Closed-Loop Badge
+    page.locator('[data-testid="tab-venue"]').click()
+    page.locator('[data-testid="panel-venue"]').wait_for(state="visible", timeout=8000)
+    page.locator('[data-testid="panel-venue"]').get_by_role("button", name="FOH", exact=True).click()
+    page.wait_for_timeout(200)
+
+    page.evaluate("() => window.SF.show.getRunner().go()")
+    page.wait_for_timeout(200)
+
+    fp_obj = page.locator('[data-testid="venue-fp-objectives-popup"]')
+    fp_narr = page.locator('[data-testid="venue-fp-narrator-line"]')
+    fp_obj.wait_for(state="visible", timeout=5000)
+    fp_narr.wait_for(state="visible", timeout=5000)
+    narr_init_txt = (fp_narr.inner_text() or "").strip()
+    assert len(narr_init_txt) > 0, "Expected non-empty venue-fp-narrator-line"
+
+    sel10 = page.locator('[data-testid="venue-fp-sel-10"]')
+    sel10.wait_for(state="visible", timeout=5000)
+    sel10.click()
+    page.wait_for_timeout(150)
+    gbf_laptop_txt = (page.locator('[data-testid="venue-fp-gbf-badge"]').inner_text() or "").strip()
+    assert "NO FEEDBACK" in gbf_laptop_txt.upper(), (
+        f"Expected 'NO FEEDBACK' badge on CH 11 Laptop direct_line, got {gbf_laptop_txt!r}"
+    )
+
+    # Enter Fullscreen Lock: venue-fp-objectives-popup stays visible; global rpg-objective-popup yields
+    fs_btn = page.locator('[data-testid="venue-fullscreen-btn"]')
+    fs_btn.click()
+    page.locator('[data-testid="venue-sim-root"].sf-v3d-fullscreen').wait_for(state="visible", timeout=5000)
+    fp_obj.wait_for(state="visible", timeout=5000)
+    assert page.locator('[data-testid="rpg-objective-popup"]').count() == 0 or not page.locator(
+        '[data-testid="rpg-objective-popup"]'
+    ).is_visible(), "Expected global rpg-objective-popup to yield/hide inside fullscreen FOH POV"
+    fs_btn.click()
+    page.wait_for_timeout(150)
+    is_fs_exit = page.evaluate("() => Boolean(window.SF.getCtx().flow && window.SF.getCtx().flow.fullscreenShow)")
+    assert not is_fs_exit, "Expected fullscreenShow === false after exiting fullscreen"
+
+    # 3. Visual & Audible Phase Countdown + Manual Faders Preserved
+    audio_cue_res = page.evaluate(
+        """() => {
+            window.SF.applyControl({ control: "fader", ch: 10, db: -25 }, "ui");
+            window.SF.applyControl({ control: "fader", ch: 0, db: -18 }, "ui");
+            const r = window.SF.show.getRunner();
+            r.setPhaseCountdownConfig({ enabled: true, seconds: 2, audioEnabled: true });
+            r.setManualMixMode(true);
+            const hasPlayCue = Boolean(window.SF.audio && typeof window.SF.audio.playCountdownCue === "function");
+            const cueOut = hasPlayCue ? window.SF.audio.playCountdownCue(0, "GO") : null;
+            return { hasPlayCue, cueOut };
+        }"""
+    )
+    assert audio_cue_res["hasPlayCue"] is True, f"Missing window.SF.audio.playCountdownCue: {audio_cue_res}"
+    assert audio_cue_res["cueOut"] and audio_cue_res["cueOut"].get("mode") == "go", (
+        f"Unexpected playCountdownCue(0) return value: {audio_cue_res}"
+    )
+
+    try:
+        # placement -> soundcheck via SoftKey 2 (triggers countdown overlay)
+        page.locator('[data-testid="venue-softkey-2"]').click()
+        cd_overlay = page.locator('[data-testid="venue-phase-countdown"]')
+        cd_num = page.locator('[data-testid="venue-countdown-number"]')
+        cd_prep = page.locator('[data-testid="venue-countdown-prep"]')
+        cd_skip = page.locator('[data-testid="venue-countdown-skip"]')
+        cd_overlay.wait_for(state="visible", timeout=5000)
+        cd_num.wait_for(state="visible", timeout=5000)
+        cd_prep.wait_for(state="visible", timeout=5000)
+        prep_txt = (cd_prep.inner_text() or "").strip()
+        assert len(prep_txt) > 0, "Expected non-empty narrator prep guidance in venue-countdown-prep"
+
+        cd_skip.click()
+        page.wait_for_timeout(150)
+        phase_sc = page.evaluate("() => window.SF.show.getRunner().getState().phase")
+        assert phase_sc == "soundcheck", f"Expected phase 'soundcheck' after GO Now skip, got {phase_sc!r}"
+
+        # soundcheck -> doors via SoftKey 2 countdown + GO Now skip
+        page.locator('[data-testid="venue-softkey-2"]').click()
+        cd_overlay.wait_for(state="visible", timeout=5000)
+        cd_skip.wait_for(state="visible", timeout=5000)
+        cd_skip.click()
+        page.wait_for_timeout(180)
+
+        after_doors = page.evaluate(
+            """() => {
+                const st = window.SF.show.getRunner().getState();
+                const snap = window.SF.getCtx().snapshot;
+                const hist = (st.rpg && st.rpg.narratorHistory) || [];
+                const doorsCueEntry = [...hist].reverse().find(h => h && h.phase === "doors" && h.kind === "cue") || null;
+                const doorsCueNarr = doorsCueEntry ? String(doorsCueEntry.text || "") : "";
+                return {
+                    phase: st.phase,
+                    manualMixMode: st.manualMixMode,
+                    ch11Fader: snap.strips[10] ? snap.strips[10].fader : null,
+                    ch01Fader: snap.strips[0] ? snap.strips[0].fader : null,
+                    doorsCueNarr,
+                    nextPrepSummary: String((st.rpg && st.rpg.nextPrepSummary) || ""),
+                    nextPrepCount: ((st.rpg && st.rpg.nextPrepSteps) || []).length,
+                };
+            }"""
+        )
+        assert after_doors["phase"] == "doors", f"Expected phase 'doors', got {after_doors}"
+        assert after_doors["manualMixMode"] is True, f"Expected manualMixMode === true: {after_doors}"
+        assert abs(float(after_doors["ch11Fader"]) - (-25.0)) < 0.1, (
+            f"Expected CH 11 user fader preserved at -25 dB, got {after_doors}"
+        )
+        assert abs(float(after_doors["ch01Fader"]) - (-18.0)) < 0.1, (
+            f"Expected CH 01 user fader preserved at -18 dB, got {after_doors}"
+        )
+        fp_obj_txt = (fp_obj.inner_text() or "").strip()
+        assert "manual faders" in after_doors["doorsCueNarr"].lower(), (
+            f"Expected doors cue narrator entry to include manual prep instructions: {after_doors}"
+        )
+        assert len(after_doors["nextPrepSummary"]) > 0 or after_doors["nextPrepCount"] > 0, (
+            f"Expected non-empty nextPrepSummary/nextPrepSteps at doors: {after_doors}"
+        )
+        assert "manual faders" in fp_obj_txt.lower(), (
+            f"Expected venue-fp-objectives-popup to display Manual Faders guidance: {fp_obj_txt!r}"
+        )
+    finally:
+        page.evaluate(
+            """() => {
+                const r = window.SF && window.SF.show && window.SF.show.getRunner && window.SF.show.getRunner();
+                if (r && typeof r.setPhaseCountdownConfig === "function") {
+                    r.setPhaseCountdownConfig({ enabled: true, seconds: 3, audioEnabled: true });
+                }
+                if (r && typeof r.stop === "function") r.stop();
+            }"""
+        )
+
+    # 4. Zero console/page/local-HTTP errors and zero dialogs
+    errors.assert_clean()
+    assert len(dialogs) == 0, f"Unexpected dialogs in Check 15: {dialogs}"
+
+    return {
+        "laptopClosedLoop": {"ringAlert": lap["ringAlert"], "entries": lap["entryCount"], "nom": lap["nom"]},
+        "sm58Contrast": {"ringAlert": sm["ringAlert"], "nom": sm["nom"], "bothNom": both["nom"]},
+        "gbfLaptopBadge": gbf_laptop_txt,
+        "countdownPrepPreview": prep_txt[:60],
+        "preservedFaders": [after_doors["ch01Fader"], after_doors["ch11Fader"]],
+    }
+
+
 def main() -> int:
     scratch_tmp = Path(tempfile.mkdtemp(prefix="sf_e2e_tmp_"))
     data_dir = Path(tempfile.mkdtemp(prefix="sf_e2e_data_"))
@@ -2890,6 +3201,9 @@ def main() -> int:
                 results["check14_v30_gain_feedback_fp_screen"] = check_14_v30_gain_feedback_fp_screen(page, errors, dialogs)
                 print(f"[PASS] Check 14 — v3.0 Preamp Gain/Wall-Reflection Feedback, FP Qu-24 Screen & DAW SEL: {results['check14_v30_gain_feedback_fp_screen']}")
 
+                results["check15_v31_closed_loop_foh_countdown_manual"] = check_15_v31_closed_loop_foh_countdown_manual(page, errors, dialogs)
+                print(f"[PASS] Check 15 — v3.1 Closed-Loop Feedback Immunity, FOH Objectives Pop-Up, Countdown & Manual Faders: {results['check15_v31_closed_loop_foh_countdown_manual']}")
+
                 errors.assert_clean()
                 results["check10_zero_errors"] = {
                     "consoleErrors": 0,
@@ -2906,7 +3220,7 @@ def main() -> int:
             finally:
                 browser.close()
 
-        print("[ALL PASS] 14/14 E2E checks passed.")
+        print("[ALL PASS] 15/15 E2E checks passed.")
         return 0
     except Exception as exc:
         import traceback

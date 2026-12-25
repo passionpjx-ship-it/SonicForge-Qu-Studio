@@ -399,3 +399,386 @@ test("Invariant 7: PAG/NAG diagnostics, nom, topModes, and perMic[i].gbfDb are p
 	assert.equal(m.perMic[10].gbfDb, 48);
 	assert.equal(m.perMic[3].gbfDb, m.gbfDb);
 });
+
+test("Closed-loop models: MICS, MIC_CATEGORIES, isClosedLoopInput, and flat 0 dB micResponseDb", () => {
+	const ctx = loadChunks(ACOUSTICS_CHUNKS);
+	const A = ctx.SF.acoustics;
+
+	const ids = ["direct_line", "di_box", "playback_stereo"];
+	assert.ok(A.MIC_CATEGORIES.closed_loop_line);
+	assert.equal(A.MIC_CATEGORIES.closed_loop_line.id, "closed_loop_line");
+	assert.equal(A.MIC_CATEGORIES.closed_loop_line.label, "Direct Line / DI / Laptop (Closed Loop — No Feedback)");
+	assert.deepEqual(Array.from(A.MIC_CATEGORIES.closed_loop_line.ids), ids);
+
+	for (const id of ids) {
+		const spec = A.MICS[id];
+		assert.ok(spec, `Missing MICS.${id}`);
+		assert.equal(spec.id, id);
+		assert.equal(spec.acousticPickup, false);
+		assert.equal(spec.isMicrophone, false);
+		assert.equal(spec.pattern, "direct");
+		assert.equal(A.getMic(id), spec);
+		assert.equal(A.isClosedLoopInput(id), true);
+		assert.equal(A.isClosedLoopInput(spec), true);
+
+		const freqs = [20, 63, 125, 500, 1000, 4000, 16000, 20000];
+		for (const angleDeg of [0, 90, 180]) {
+			for (const distanceM of [0.02, 0.5, 5.0]) {
+				const resp = A.micResponseDb(id, { angleDeg, distanceM, freqsHz: freqs });
+				for (let k = 0; k < resp.length; k++) {
+					assert.equal(resp[k], 0, `${id} resp must be flat 0 dB at ${freqs[k]} Hz, angle=${angleDeg}, d=${distanceM}`);
+					assert.ok(Number.isFinite(resp[k]));
+				}
+			}
+		}
+	}
+
+	assert.equal(A.MICS.direct_line.type, "line");
+	assert.equal(A.MICS.di_box.type, "di");
+	assert.equal(A.MICS.playback_stereo.type, "line");
+
+	// Real acoustic microphones return false unless strip overrides them
+	for (const micId of ["sm58", "shure_mx150", "c414_omni", "pzm_boundary"]) {
+		assert.equal(A.isClosedLoopInput(micId), false);
+		assert.equal(A.isClosedLoopInput(micId, { name: "Laptop Mic" }), false);
+	}
+	assert.equal(A.isClosedLoopInput("sm58", { closedLoop: true }), true);
+	assert.equal(A.isClosedLoopInput("sm58", { inputType: "line" }), true);
+	assert.equal(A.isClosedLoopInput("sm58", { inputType: "di" }), true);
+	assert.equal(A.isClosedLoopInput("sm58", { acousticPickup: false }), true);
+
+	// Missing micId falls back to name/roleNote/sourceNote pattern matching
+	assert.equal(A.isClosedLoopInput("", { name: "Laptop Audio" }), true);
+	assert.equal(A.isClosedLoopInput(null, { roleNote: "Walk-in Playback" }), true);
+	assert.equal(A.isClosedLoopInput(undefined, { sourceNote: "iPad USB Aux In" }), true);
+	assert.equal(A.isClosedLoopInput(null, { name: "Backing Tracks" }), true);
+	assert.equal(A.isClosedLoopInput(null, { name: "Video Feed" }), true);
+	assert.equal(A.isClosedLoopInput(null, { name: "Lead Vox" }), false);
+});
+
+test("Closed-loop exclusion: zero feedback entries, ringAlert=false, NOM unaffected, -72 dB bleed, while adjacent SM58 rings", () => {
+	const ctx = loadChunks(ACOUSTICS_CHUNKS);
+	const A = ctx.SF.acoustics;
+
+	const concreteRoom = {
+		...A.ROOM_PRESETS.club,
+		audiencePct: 0,
+		surfaces: {
+			floor: "concrete_bare",
+			ceiling: "concrete_bare",
+			front: "concrete_bare",
+			back: "concrete_bare",
+			left: "concrete_bare",
+			right: "concrete_bare"
+		}
+	};
+
+	// 1. Only Laptop (direct_line) and DI (di_box) wide open in bare concrete room + ringDrillActive
+	const rigClosed = makeRig({ fader: -60, sendM1: -60, lrFader: 0, m1Fader: 0 });
+	rigClosed.strips[3].gain = 60;
+	rigClosed.strips[3].fader = 10;
+	rigClosed.strips[3].sends.M1 = 10;
+	rigClosed.strips[3].micId = "direct_line";
+	rigClosed.strips[3].name = "Laptop L";
+
+	rigClosed.strips[4].gain = 60;
+	rigClosed.strips[4].fader = 10;
+	rigClosed.strips[4].sends.M1 = 10;
+	rigClosed.strips[4].micId = "di_box";
+	rigClosed.strips[4].name = "Keys DI";
+
+	const scClosed = A.createDefaultAcousticScene(concreteRoom, rigClosed.strips);
+	assert.equal(scClosed.mics[3].micId, "direct_line");
+	assert.equal(scClosed.mics[4].micId, "di_box");
+
+	const resClosed = A.computeAcousticsV2({
+		scene: scClosed,
+		strips: rigClosed.strips,
+		busMasters: rigClosed.busMasters,
+		ringDrillActive: true
+	});
+	assert.equal(resClosed.feedbackMatrix.entries.length, 0);
+	assert.equal(resClosed.ringAlert, false);
+	assert.equal(resClosed.nom, 1);
+
+	for (const ch of [3, 4]) {
+		const pm = resClosed.perMic[ch];
+		assert.equal(pm.closedLoop, true);
+		assert.equal(pm.acousticPickup, false);
+		assert.equal(pm.feedbackImmune, true);
+		assert.equal(pm.gbfDb, 48);
+		assert.equal(pm.sensitivityDbvPa, null);
+		assert.equal(pm.directivityQ, null);
+		assert.equal(pm.wallReflectionSharePct, 0);
+		assert.equal(pm.proximityBoost80HzDb, 0);
+		assert.equal(pm.maxBleedInDb, -72);
+		assert.equal(resClosed.bleedMatrix[ch][ch], 0);
+		for (let other = 0; other < 24; other++) {
+			if (other === ch) continue;
+			assert.equal(resClosed.bleedMatrix[other][ch], -72, `Expected -72 dB bleed into closed-loop CH ${ch} from ${other}`);
+			assert.equal(resClosed.bleedMatrix[ch][other], -72, `Expected -72 dB stage bleed out of closed-loop CH ${ch} into ${other}`);
+		}
+	}
+
+	// 2. Add one adjacent open SM58 on CH 5 at gain=52: NOM stays 1, SM58 rings, closed-loop CH 3/4 stay 0 entries
+	const rigMixed = makeRig({ fader: -60, sendM1: -60, lrFader: 0, m1Fader: 0 });
+	rigMixed.strips[3] = { ...rigClosed.strips[3] };
+	rigMixed.strips[4] = { ...rigClosed.strips[4] };
+	rigMixed.strips[5].micId = "sm58";
+	rigMixed.strips[5].gain = 52;
+	rigMixed.strips[5].fader = 0;
+	rigMixed.strips[5].sends.M1 = -10;
+	rigMixed.strips[5].mute = false;
+
+	const scMixed = A.createDefaultAcousticScene(concreteRoom, rigMixed.strips);
+	const resMixed = A.computeAcousticsV2({
+		scene: scMixed,
+		strips: rigMixed.strips,
+		busMasters: rigMixed.busMasters,
+		ringDrillActive: false
+	});
+	assert.equal(resMixed.ringAlert, true);
+	assert.equal(resMixed.nom, 1, "Closed-loop laptop & DI must not inflate NOM above 1");
+	assert.equal(resMixed.worstMicStripId, 5);
+	assert.equal(resMixed.perMic[5].closedLoop, false);
+	assert.equal(resMixed.perMic[5].acousticPickup, true);
+	assert.equal(resMixed.perMic[5].feedbackImmune, false);
+	assert.ok(resMixed.feedbackMatrix.entries.some((e) => e.stripId === 5));
+	assert.equal(resMixed.feedbackMatrix.entries.filter((e) => e.stripId === 3 || e.stripId === 4).length, 0);
+
+	// 3. Standalone 04_acoustics.js fallback honors SF.acoustics.isClosedLoopInput
+	const standaloneCtx = loadChunks(["04_acoustics.js"]);
+	standaloneCtx.SF.acoustics.isClosedLoopInput = (id, s) => id === "direct_line" || Boolean(s && s.closedLoop);
+	const fbRes = standaloneCtx.computeAcoustics({
+		strips: rigClosed.strips,
+		busMasters: rigClosed.busMasters,
+		ringDrillActive: true
+	});
+	assert.equal(fbRes.ringAlert, false);
+	assert.equal(fbRes.gbfDb, 48);
+});
+
+function loadEngineStack(extraGlobals) {
+	const chunks = [
+		"01_quProtocol.js",
+		"02_mixerState.js",
+		"19_sfRegistry.js",
+		"04_acoustics.js",
+		"20_acousticsMaterials.js",
+		"21_acousticsRoom.js",
+		"22_acousticsTransducers.js",
+		"23_acousticsField.js",
+		"24_dspPrimitives.js",
+		"25_sourceSynth.js",
+		"05_webAudioEngine.js"
+	];
+	const sandbox = {
+		console,
+		Math,
+		Number,
+		Object,
+		Array,
+		String,
+		Boolean,
+		Float32Array,
+		Float64Array,
+		Int32Array,
+		Uint32Array,
+		Map,
+		Set,
+		JSON,
+		Promise,
+		setTimeout,
+		clearTimeout,
+		require_client: () => ({}),
+		...(extraGlobals || {})
+	};
+	sandbox.globalThis = sandbox;
+	const ctx = vm.createContext(sandbox);
+	for (const name of chunks) {
+		const code = fs.readFileSync(path.join(SRC_WEB, name), "utf8");
+		vm.runInContext(code, ctx, { filename: name });
+	}
+	return ctx;
+}
+
+function makeCueMockAudioContext() {
+	const created = { oscs: [], gains: [], resumed: false };
+	function makeParam(val = 0) {
+		return {
+			value: val,
+			events: [],
+			setValueAtTime(v, t) { this.value = v; this.events.push({ op: "setValueAtTime", v, t }); },
+			linearRampToValueAtTime(v, t) { this.value = v; this.events.push({ op: "linearRampToValueAtTime", v, t }); },
+			exponentialRampToValueAtTime(v, t) { this.value = v; this.events.push({ op: "exponentialRampToValueAtTime", v, t }); },
+			setTargetAtTime(v, t, tc) { this.value = v; this.events.push({ op: "setTargetAtTime", v, t, tc }); },
+			cancelScheduledValues(t) { this.events.push({ op: "cancelScheduledValues", t }); }
+		};
+	}
+	function makeNode(kind) {
+		const node = {
+			kind,
+			type: "sine",
+			connections: [],
+			startedAt: null,
+			stoppedAt: null,
+			gain: makeParam(1),
+			pan: makeParam(0),
+			delayTime: makeParam(0),
+			frequency: makeParam(440),
+			Q: makeParam(1),
+			threshold: makeParam(-24),
+			ratio: makeParam(1),
+			knee: makeParam(0),
+			attack: makeParam(0.01),
+			release: makeParam(0.2),
+			curve: null,
+			oversample: "none",
+			fftSize: 512,
+			frequencyBinCount: 256,
+			loop: false,
+			playbackRate: makeParam(1),
+			connect(dst) { this.connections.push(dst); return dst; },
+			disconnect() {},
+			start(t) { this.startedAt = t; },
+			stop(t) { this.stoppedAt = t; },
+			getFloatTimeDomainData(a) { a.fill(0); },
+			getFloatFrequencyData(a) { a.fill(-100); }
+		};
+		if (kind === "osc") created.oscs.push(node);
+		if (kind === "gain") created.gains.push(node);
+		return node;
+	}
+	const ctx = {
+		sampleRate: 48000,
+		currentTime: 1.5,
+		state: "running",
+		destination: makeNode("destination"),
+		_created: created,
+		resume() { created.resumed = true; return Promise.resolve(); },
+		close() { this.state = "closed"; return Promise.resolve(); },
+		createGain: () => makeNode("gain"),
+		createBiquadFilter: () => makeNode("biquad"),
+		createDynamicsCompressor: () => makeNode("comp"),
+		createDelay: () => makeNode("delay"),
+		createAnalyser: () => makeNode("analyser"),
+		createStereoPanner: () => makeNode("panner"),
+		createOscillator: () => makeNode("osc"),
+		createConvolver: () => makeNode("convolver"),
+		createChannelSplitter: () => makeNode("splitter"),
+		createBufferSource: () => makeNode("bufferSource"),
+		createWaveShaper: () => makeNode("waveShaper"),
+		createBuffer: (ch, len, sr) => {
+			const data = Array.from({ length: ch }, () => new Float32Array(len));
+			return { numberOfChannels: ch, length: len, sampleRate: sr, duration: len / sr, getChannelData: (c) => data[c] };
+		}
+	};
+	return ctx;
+}
+
+test("05_webAudioEngine: closed-loop strips get flat voicing & roomPickupGain=0 while preamp still clips at gain=56", async () => {
+	const mockAc = makeCueMockAudioContext();
+	const ctx = loadEngineStack({ AudioContext: function () { return mockAc; } });
+	const eng = new ctx.WebAudioMixerEngine();
+	const snap = ctx.createDefaultMixerSnapshot();
+	snap.busMasters.LR.mute = false;
+	snap.busMasters.LR.fader = 0;
+	for (let i = 0; i < snap.strips.length; i++) {
+		snap.strips[i].mute = true;
+		snap.strips[i].fader = -60;
+		snap.strips[i].gain = 28;
+		snap.strips[i].pad = false;
+		snap.strips[i].pafl = false;
+	}
+	snap.strips[0].mute = false;
+	snap.strips[0].fader = 0;
+	snap.strips[0].micId = "direct_line";
+	snap.strips[1].mute = false;
+	snap.strips[1].fader = 0;
+	snap.strips[1].micId = "sm58";
+
+	const scene = ctx.SF.acoustics.createDefaultAcousticScene("club", snap.strips);
+	eng.setScene(scene);
+	eng.toggle(snap, 2500, 0.1);
+
+	// Helper voicing flat for closed-loop strip and non-flat for SM58
+	assert.deepEqual(JSON.parse(JSON.stringify(ctx.SF.engineHelpers.getMicVoicing(scene, 0, snap.strips[0]))), { lowDb: 0, midDb: 0, highDb: 0 });
+	const sm58V = ctx.SF.engineHelpers.getMicVoicing(scene, 1, snap.strips[1]);
+	assert.ok(Math.abs(sm58V.lowDb) > 0.1 || Math.abs(sm58V.highDb) > 0.1);
+
+	// Realtime graph: closed-loop roomPickupGain === 0, micFilters flat; SM58 roomPickupGain > 0
+	assert.equal(eng.chains[0].roomPickupGain.gain.value, 0);
+	assert.equal(eng.chains[0].micFilters[0].gain.value, 0);
+	assert.equal(eng.chains[0].micFilters[1].gain.value, 0);
+	assert.equal(eng.chains[0].micFilters[2].gain.value, 0);
+	assert.ok(eng.chains[1].roomPickupGain.gain.value > 0);
+
+	// Toggling room sim keeps closed-loop roomPickupGain === 0
+	eng.setRoomSimEnabled(false);
+	eng.setRoomSimEnabled(true);
+	assert.equal(eng.chains[0].roomPickupGain.gain.value, 0);
+	assert.ok(eng.chains[1].roomPickupGain.gain.value > 0);
+
+	// Offline JS: closed-loop laptop still soft-clips when preamp gain=56 and routes to LR output
+	const sr = 24000;
+	const n = Math.round(sr * 0.25);
+	const tone = new Float32Array(n);
+	for (let i = 0; i < n; i++) tone[i] = 0.25 * Math.sin((2 * Math.PI * 440 * i) / sr);
+	snap.strips[1].mute = true;
+	snap.strips[0].gain = 56;
+	const out = await eng.renderOffline({
+		durationSec: 0.25,
+		sampleRate: sr,
+		scene,
+		snapshot: snap,
+		stripSources: { 0: { kind: "buffer", left: tone, right: tone, sampleRate: sr } },
+		roomSimEnabled: true,
+		forceJs: true
+	});
+	assert.deepEqual(Array.from(out.meta.preampClippedStrips), [0]);
+	assert.ok(out.rmsDb > -30, `Closed-loop laptop should still output through PA/room IR, got ${out.rmsDb}`);
+
+	eng.dispose();
+});
+
+test("05_webAudioEngine: SF.audio.playCountdownCue & WebAudioMixerEngine.prototype.playCountdownCue (Node + mock AudioContext + voice)", () => {
+	// 1. Headless Node without AudioContext never throws and returns played: false
+	const headlessCtx = loadEngineStack();
+	assert.equal(typeof headlessCtx.SF.audio.playCountdownCue, "function");
+	assert.equal(typeof headlessCtx.WebAudioMixerEngine.prototype.playCountdownCue, "function");
+	const h3 = headlessCtx.SF.audio.playCountdownCue(3, "Keynote");
+	assert.deepEqual(JSON.parse(JSON.stringify(h3)), { played: false, step: 3, freqHz: 784, mode: "tick" });
+	const h0 = headlessCtx.SF.audio.playCountdownCue(0, "Doors Open");
+	assert.deepEqual(JSON.parse(JSON.stringify(h0)), { played: false, step: 0, freqHz: 1046.5, mode: "go" });
+
+	// 2. Mock AudioContext + SpeechSynthesis
+	const mockAc = makeCueMockAudioContext();
+	const spoken = [];
+	function MockUtterance(text) { this.text = text; this.rate = 1; }
+	const mockSpeech = { speak(u) { spoken.push(u.text); } };
+	const ctx = loadEngineStack({
+		AudioContext: function () { return mockAc; },
+		speechSynthesis: mockSpeech,
+		SpeechSynthesisUtterance: MockUtterance
+	});
+	const eng = new ctx.WebAudioMixerEngine();
+
+	const r4 = ctx.SF.audio.playCountdownCue(4, "Warmup");
+	assert.deepEqual(JSON.parse(JSON.stringify(r4)), { played: true, step: 4, freqHz: 660, mode: "tick" });
+	const r3 = eng.playCountdownCue(3, "Keynote", { voiceEnabled: true });
+	assert.deepEqual(JSON.parse(JSON.stringify(r3)), { played: true, step: 3, freqHz: 784, mode: "tick" });
+	const r2 = ctx.SF.audio.playCountdownCue(2, "Keynote");
+	assert.deepEqual(JSON.parse(JSON.stringify(r2)), { played: true, step: 2, freqHz: 880, mode: "tick" });
+	const r1 = ctx.SF.audio.playCountdownCue(1, "Keynote");
+	assert.deepEqual(JSON.parse(JSON.stringify(r1)), { played: true, step: 1, freqHz: 988, mode: "tick" });
+	const r0 = ctx.SF.audio.playCountdownCue(0, "Keynote", { voiceEnabled: true });
+	assert.deepEqual(JSON.parse(JSON.stringify(r0)), { played: true, step: 0, freqHz: 1046.5, mode: "go" });
+
+	// Verify GO chime plays two tones (1046.5 Hz + 1568 Hz) routed directly to ctx.destination
+	const freqs = mockAc._created.oscs.map((o) => o.frequency.value);
+	assert.ok(freqs.includes(660) && freqs.includes(784) && freqs.includes(880) && freqs.includes(988));
+	assert.ok(freqs.includes(1046.5) && freqs.includes(1568));
+	assert.ok(mockAc._created.gains.some((g) => g.connections.includes(mockAc.destination)));
+	assert.deepEqual(spoken, ["3", "Go! Keynote"]);
+});
+

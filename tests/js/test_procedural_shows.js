@@ -300,12 +300,19 @@ describe("5 archetypes x 3 difficulties matrix validation", () => {
 				assert.ok(tpl.inputs.length >= bounds.ch[0] && tpl.inputs.length <= bounds.ch[1], `${arch}/${diff} ch count ${tpl.inputs.length} outside ${bounds.ch}`);
 				assert.ok(tpl.proceduralScenarios.length >= bounds.sc[0] && tpl.proceduralScenarios.length <= bounds.sc[1], `${arch}/${diff} scenario count ${tpl.proceduralScenarios.length} outside ${bounds.sc}`);
 
+				const closedLoopNames = new Set(["WalkIn", "Laptop", "Sting", "Video B", "Stinger", "Keys", "Synth Pad", "Sub Synth", "Pad Keys", "Organ/EP", "EP Keys", "Pad Bed"]);
+				const closedLoopMicIds = new Set(["direct_line", "di_box", "playback_stereo"]);
 				for (const inp of tpl.inputs) {
 					const m = SF.show.resolveMicMeta(inp.micId);
 					assert.equal(m.usedFallback, false, `${arch}/${diff} mic ${inp.micId} fell back`);
 					assert.ok(SF.acoustics.MICS[inp.micId], `${arch}/${diff} mic ${inp.micId} missing`);
 					const s = SF.show.resolveSource(inp.sourceId);
 					assert.equal(s.found, true, `${arch}/${diff} source ${inp.sourceId} missing`);
+					if (closedLoopNames.has(inp.name) || (arch === "worship_broadcast" && inp.name === "Bass")) {
+						assert.ok(closedLoopMicIds.has(inp.micId), `${arch}/${diff} ${inp.name} should use closed-loop model, got ${inp.micId}`);
+						assert.equal(inp.closedLoop, true, `${arch}/${diff} ${inp.name} must set closedLoop: true`);
+						assert.ok(inp.inputType === "line" || inp.inputType === "di", `${arch}/${diff} ${inp.name} must set inputType line/di`);
+					}
 				}
 
 				const phases = tpl.cues.map((c) => c.phase);

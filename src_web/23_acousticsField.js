@@ -220,6 +220,10 @@ SF.acoustics = SF.acoustics || {};
 		};
 	}
 
+	function isClosedLoop(micIdOrSpec, strip) {
+		return Boolean(A && typeof A.isClosedLoopInput === "function" && A.isClosedLoopInput(micIdOrSpec, strip));
+	}
+
 	function computeBleedMatrix(scene, strips) {
 		var sc = scene && scene.mics ? scene : createDefaultAcousticScene(scene && scene.room ? scene.room : "club", strips);
 		var roomInfo = A.computeRoom(sc.room);
@@ -232,10 +236,13 @@ SF.acoustics = SF.acoustics || {};
 
 		var srcPositions = new Array(n);
 		var micEntries = new Array(n);
+		var closedFlags = new Array(n);
 		for (var idx = 0; idx < n; idx++) {
 			var me = sc.mics[idx] || { id: "mic-" + idx, micId: "sm58", stripId: idx, pos: { x: 0, y: 1.4, z: -4 }, aim: { az: 180, el: 0 }, sourceDistM: 0.15 };
+			var sEntry = Array.isArray(strips) ? strips[idx] : null;
 			micEntries[idx] = me;
-			srcPositions[idx] = getSourcePosFromMic(me, Array.isArray(strips) ? strips[idx] : null);
+			srcPositions[idx] = getSourcePosFromMic(me, sEntry);
+			closedFlags[idx] = isClosedLoop(me.micId, sEntry);
 		}
 
 		var refFreqs = [500, 1000, 2000];
@@ -250,6 +257,11 @@ SF.acoustics = SF.acoustics || {};
 				if (i === j) {
 					rowDb[j] = 0;
 					rowDelay[j] = Number(((refDist / c) * 1000).toFixed(2));
+					continue;
+				}
+				if (closedFlags[i] || closedFlags[j]) {
+					rowDb[j] = -72;
+					rowDelay[j] = 0;
 					continue;
 				}
 				var d = Math.max(0.15, dist3(srcPos, targetMic.pos));
@@ -603,6 +615,7 @@ SF.acoustics = SF.acoustics || {};
 				if (!isPatchInputActive(nStripId)) continue;
 				var nStrip = hasStrips ? strips[nStripId] : null;
 				if (nStrip && nStrip.mute) continue;
+				if (isClosedLoop(nMic.micId, nStrip)) continue;
 				var nSendDb = computeEffectiveBusSendDb(nStrip, nbk);
 				if (!Number.isFinite(nSendDb) || nSendDb <= -58) continue;
 				var nEffGain = nSendDb + computeStripPreampLoopDb(nStrip, A.getMic(nMic.micId));
@@ -659,6 +672,8 @@ SF.acoustics = SF.acoustics || {};
 				var strip = hasStrips ? strips[stripId] : null;
 				// Qu-24 Mute Rule: muting an input strip kills LR, PRE-fader sends, AND POST-fader sends.
 				if (strip && strip.mute) continue;
+				// Closed-loop electrical inputs (line/DI/playback) have no acoustic pickup and cannot feed back.
+				if (isClosedLoop(mic.micId, strip)) continue;
 
 				var isPre = busKey === "LR" ? false : isSendPre(strip, busKey);
 				var sendDb = computeEffectiveBusSendDb(strip, busKey);
@@ -995,6 +1010,26 @@ SF.acoustics = SF.acoustics || {};
 			var micSpec = A.getMic(m.micId);
 			var sId = m.stripId != null ? m.stripId : idx;
 			var s = strips[sId];
+			var isClosed = isClosedLoop(m.micId, s);
+			if (isClosed) {
+				return {
+					stripId: sId,
+					micId: m.micId,
+					pattern: micSpec.pattern,
+					name: (s && s.name) || micSpec.name,
+					closedLoop: true,
+					acousticPickup: false,
+					feedbackImmune: true,
+					proximityBoost80HzDb: 0,
+					maxBleedInDb: -72,
+					selfNoiseDbA: micSpec.selfNoiseDbA,
+					maxSplDb: micSpec.maxSplDb,
+					gbfDb: 48,
+					sensitivityDbvPa: null,
+					directivityQ: null,
+					wallReflectionSharePct: 0
+				};
+			}
 			var proxArr = A.micResponseDb(m.micId, { angleDeg: 0, distanceM: m.sourceDistM || 0.15, freqsHz: [80, 1000] });
 			var refArr = A.micResponseDb(m.micId, { angleDeg: 0, distanceM: 0.5, freqsHz: [80, 1000] });
 			var proxBoost80Db = Number((proxArr[0] - refArr[0]).toFixed(1));
@@ -1012,6 +1047,9 @@ SF.acoustics = SF.acoustics || {};
 				micId: m.micId,
 				pattern: micSpec.pattern,
 				name: (s && s.name) || micSpec.name,
+				closedLoop: false,
+				acousticPickup: true,
+				feedbackImmune: false,
 				proximityBoost80HzDb: proxBoost80Db,
 				maxBleedInDb: Number(maxBleedInto.toFixed(1)),
 				selfNoiseDbA: micSpec.selfNoiseDbA,

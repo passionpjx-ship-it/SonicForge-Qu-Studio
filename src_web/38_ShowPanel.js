@@ -68,7 +68,11 @@ var SF = globalThis.SF = globalThis.SF || {};
 		".sf-show-btn-proc{background:#23173A;border-color:#8B5CF6;color:#DDD6FE}",
 		".sf-show-btn-proc:hover:not(:disabled){background:#312052;border-color:#A78BFA;color:#F5F3FF}",
 		".sf-show-proc-notice{font-size:11px;border-radius:6px;padding:6px 10px;border:1px solid rgba(139,92,246,.35);background:rgba(17,12,30,.75);color:#DDD6FE}",
-		".sf-show-proc-notice.is-err{border-color:rgba(229,57,53,.5);background:rgba(45,14,18,.75);color:#FECACA}"
+		".sf-show-proc-notice.is-err{border-color:rgba(229,57,53,.5);background:rgba(45,14,18,.75);color:#FECACA}",
+		".sf-show-countdown-banner{background:linear-gradient(90deg,rgba(245,158,11,.18),rgba(15,23,34,.96));border:1px solid rgba(245,158,11,.68);border-radius:10px;padding:10px 12px;box-shadow:0 0 0 2px rgba(245,158,11,.14)}",
+		".sf-show-countdown-banner.is-go{background:linear-gradient(90deg,rgba(16,185,129,.22),rgba(15,23,34,.96));border-color:#10B981;box-shadow:0 0 0 2px rgba(16,185,129,.2)}",
+		".sf-show-countdown-num{display:inline-flex;align-items:center;justify-content:center;min-width:44px;height:44px;padding:0 8px;border-radius:999px;border:2px solid #F59E0B;background:rgba(245,158,11,.18);color:#FEF3C7;font-size:20px;font-weight:900;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}",
+		".sf-show-countdown-num.is-go{border-color:#10B981;background:rgba(16,185,129,.24);color:#A7F3D0;font-size:16px}"
 	].join("\n");
 
 	if (typeof ns.injectCss === "function") {
@@ -1678,6 +1682,60 @@ var SF = globalThis.SF = globalThis.SF || {};
 										"Restart"
 									]
 								}),
+								(function () {
+									var manualMixMode = (typeof runState.manualMixMode === "boolean") ? runState.manualMixMode : true;
+									var cdCfg = runState.countdownConfig || { enabled: true, seconds: 3, audioEnabled: true, voiceEnabled: false };
+									var cdEnabled = cdCfg.enabled !== false;
+									var cdSeconds = Number(cdCfg.seconds) || 3;
+									var cdAudio = cdCfg.audioEnabled !== false;
+									return import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, {
+										children: [
+											import_jsx_runtime.jsxs("button", {
+												type: "button",
+												"data-testid": "show-manual-mix-toggle",
+												"aria-pressed": manualMixMode,
+												onClick: function () {
+													if (typeof runner.setManualMixMode === "function") runner.setManualMixMode(!manualMixMode);
+												},
+												className: "sf-show-toggle" + (manualMixMode ? " is-on" : ""),
+												title: "When ON, phase/cue transitions leave faders & mutes under your manual control while the Narrator coaches each move",
+												children: [
+													renderLucide("SlidersVertical", "w-3.5 h-3.5"),
+													manualMixMode ? "Manual Faders" : "Auto Faders"
+												]
+											}),
+											import_jsx_runtime.jsx("button", {
+												type: "button",
+												"data-testid": "show-countdown-toggle",
+												onClick: function () {
+													if (typeof runner.setPhaseCountdownConfig !== "function") return;
+													if (!cdEnabled) runner.setPhaseCountdownConfig({ enabled: true, seconds: 3 });
+													else if (cdSeconds <= 3) runner.setPhaseCountdownConfig({ enabled: true, seconds: 5 });
+													else runner.setPhaseCountdownConfig({ enabled: false });
+												},
+												className: "sf-show-toggle" + (cdEnabled ? " is-on" : ""),
+												title: "Cycle phase transition countdown (3s / 5s / Off)",
+												children: "Countdown: " + (cdEnabled ? (cdSeconds + "s") : "Off")
+											}),
+											import_jsx_runtime.jsxs("button", {
+												type: "button",
+												"data-testid": "show-countdown-audio-toggle",
+												"aria-pressed": cdAudio,
+												onClick: function () {
+													if (typeof runner.setPhaseCountdownConfig === "function") {
+														runner.setPhaseCountdownConfig({ audioEnabled: !cdAudio });
+													}
+												},
+												className: "sf-show-toggle" + (cdAudio ? " is-on" : ""),
+												title: "Toggle audible countdown cue pips & GO chime",
+												children: [
+													renderLucide(cdAudio ? "Volume2" : "VolumeX", "w-3.5 h-3.5"),
+													"Audio Cue"
+												]
+											})
+										]
+									});
+								})(),
 								import_jsx_runtime.jsxs("div", {
 									className: "flex flex-wrap items-center gap-3 ml-auto sf-show-mono text-xs",
 									children: [
@@ -1712,6 +1770,68 @@ var SF = globalThis.SF = globalThis.SF || {};
 								})
 							]
 						}),
+						(function () {
+							var pc = runState.phaseCountdown || null;
+							if (!pc || !pc.active) return null;
+							var isGo = Boolean(pc.isGo || Number(pc.secondsLeft) <= 0);
+							var steps = Array.isArray(pc.prepSteps) ? pc.prepSteps : [];
+							var fromLbl = phaseLabel(pc.fromPhase || phase);
+							var toLbl = pc.toPhaseLabel || phaseLabel(pc.toPhase);
+							return import_jsx_runtime.jsxs("div", {
+								"data-testid": "show-phase-countdown",
+								className: "sf-show-countdown-banner flex flex-wrap items-center justify-between gap-3" + (isGo ? " is-go" : ""),
+								children: [
+									import_jsx_runtime.jsxs("div", {
+										className: "flex items-center gap-3 min-w-0 flex-1",
+										children: [
+											import_jsx_runtime.jsx("div", {
+												className: "sf-show-countdown-num shrink-0" + (isGo ? " is-go" : ""),
+												children: isGo ? "GO!" : String(Math.max(1, Math.ceil(Number(pc.secondsLeft) || 1)))
+											}),
+											import_jsx_runtime.jsxs("div", {
+												className: "flex flex-col gap-1 min-w-0",
+												children: [
+													import_jsx_runtime.jsx("div", {
+														className: "text-[11px] font-bold uppercase tracking-wider text-[#FDE68A]",
+														children: fromLbl + " → " + toLbl
+													}),
+													(pc.narratorPrep || pc.prepSummary) && import_jsx_runtime.jsx("div", {
+														className: "text-xs text-[#E0F2FE] leading-snug",
+														children: pc.narratorPrep || pc.prepSummary
+													}),
+													steps.length > 0 && import_jsx_runtime.jsx("div", {
+														className: "flex flex-wrap gap-1",
+														children: steps.slice(0, 6).map(function (st, si) {
+															return import_jsx_runtime.jsx("span", {
+																className: "sf-show-pill sf-show-pill-amber sf-show-mono",
+																children: (st && st.text) ? st.text : String(st || "")
+															}, si);
+														})
+													})
+												]
+											})
+										]
+									}),
+									import_jsx_runtime.jsxs("div", {
+										className: "flex items-center gap-2 shrink-0",
+										children: [
+											import_jsx_runtime.jsx("button", {
+												type: "button",
+												onClick: function () { if (typeof runner.skipCountdown === "function") runner.skipCountdown(); },
+												className: "sf-show-btn sf-show-btn-go",
+												children: "GO Now"
+											}),
+											import_jsx_runtime.jsx("button", {
+												type: "button",
+												onClick: function () { if (typeof runner.cancelCountdown === "function") runner.cancelCountdown(); },
+												className: "sf-show-btn",
+												children: "Cancel"
+											})
+										]
+									})
+								]
+							});
+						})(),
 						import_jsx_runtime.jsxs("div", {
 							"data-testid": "show-softkey-legend",
 							className: "sf-show-inset flex flex-wrap items-center gap-1.5 text-[11px]",
@@ -2642,6 +2762,8 @@ var SF = globalThis.SF = globalThis.SF || {};
 			setMinimized(!minimized);
 		};
 
+		var isFullscreenShow = Boolean(ns.getCtx && ns.getCtx() && ns.getCtx().flow && ns.getCtx().flow.fullscreenShow);
+
 		return import_jsx_runtime.jsxs("div", {
 			className: "flex items-center gap-2",
 			children: [
@@ -2652,7 +2774,7 @@ var SF = globalThis.SF = globalThis.SF || {};
 						"LV " + (rpg.level || 1) + " · " + (rpg.xpEarned || 0) + " XP"
 					]
 				}),
-				import_jsx_runtime.jsxs("div", {
+				!isFullscreenShow && import_jsx_runtime.jsxs("div", {
 					"data-testid": "rpg-objective-popup",
 					className: "sf-rpg-overlay flex flex-col gap-2",
 					children: [

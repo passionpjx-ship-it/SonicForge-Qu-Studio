@@ -686,3 +686,62 @@ test("v3.0 FP Mini Console & Virtual Touchscreen: testids, fader taper helpers, 
 	assert.equal(fallbackPts.length, 40);
 	assert.ok(fallbackPts.every((p) => p.y === 29), "missing computeStripEqAtHz must gracefully fall back to flat midline");
 });
+
+test("v3.1 FP Objectives/Narrator popup, Visual Phase Countdown, Closed-Loop badge, and ShowPanel manual/countdown controls", () => {
+	const venueSrc = fs.readFileSync(VENUE_FILE, "utf8");
+	const showPanelFile = path.join(SRC_WEB, "38_ShowPanel.js");
+	const showPanelSrc = fs.readFileSync(showPanelFile, "utf8");
+
+	const requiredVenueStrings = [
+		"venue-fp-objectives-popup",
+		"venue-fp-narrator-line",
+		"venue-fp-objectives-toggle",
+		"venue-phase-countdown",
+		"venue-countdown-number",
+		"venue-countdown-prep",
+		"venue-countdown-skip",
+		"LINE / DI · NO FEEDBACK",
+		"Closed-Loop Line/DI — Immune to Acoustic Feedback",
+		"Standby — Press GO or SK1 to begin. Faders stay under your manual control.",
+		"is-closed-loop",
+		"isClosedLoopInput",
+		"show:rpg",
+		"show:countdown",
+		"skipCountdown",
+		"cancelCountdown",
+		"advancePhase",
+		"z-index:25",
+		"z-index:35"
+	];
+	for (const needle of requiredVenueStrings) {
+		assert.ok(venueSrc.includes(needle), `14_Venue3D.js missing v3.1 requirement: ${needle}`);
+	}
+	assert.match(venueSrc, /isFbkLed\s*=\s*!isStripClosedLoop\s*&&/, "must suppress amber FBK dot on closed-loop fader strips");
+	assert.match(venueSrc, /fpIsRinging\s*=\s*!isFpSelClosedLoop\s*&&/, "must suppress ringing badge on closed-loop selected channel");
+	assert.match(venueSrc, /fpShowFbMarker\s*=\s*!isFpSelClosedLoop\s*&&/, "must suppress PEQ red feedback marker on closed-loop selected channel");
+
+	const requiredShowPanelStrings = [
+		"show-manual-mix-toggle",
+		"show-countdown-toggle",
+		"show-countdown-audio-toggle",
+		"show-phase-countdown",
+		"setManualMixMode",
+		"setPhaseCountdownConfig",
+		"skipCountdown",
+		"cancelCountdown",
+		"fullscreenShow",
+		"rpg-objective-popup"
+	];
+	for (const needle of requiredShowPanelStrings) {
+		assert.ok(showPanelSrc.includes(needle), `38_ShowPanel.js missing v3.1 requirement: ${needle}`);
+	}
+	assert.match(showPanelSrc, /!isFullscreenShow\s*&&[\s\S]{0,80}"rpg-objective-popup"/, "ShowRpgOverlay must hide rpg-objective-popup when flow.fullscreenShow is true");
+
+	// Static safety on 38_ShowPanel.js (flat concatenation, no confirm, no globalThis Lucide lookups)
+	assert.equal(/^\s*(import|export)\s/m.test(showPanelSrc), false, "38_ShowPanel.js must not contain import/export");
+	assert.equal(/\bwindow\.confirm\s*\(/.test(showPanelSrc), false, "38_ShowPanel.js must not use window.confirm()");
+	assert.equal(/\bglobalThis\s*\[/.test(showPanelSrc), false, "38_ShowPanel.js must not use globalThis[ dynamic lookups");
+	assert.equal(/\bwindow\.confirm\s*\(/.test(venueSrc), false, "14_Venue3D.js must not use window.confirm()");
+	assert.equal(/\bglobalThis\s*\[/.test(venueSrc), false, "14_Venue3D.js must not use globalThis[ dynamic lookups");
+});
+

@@ -27,6 +27,7 @@ function makeFakeTimers() {
 	let nowMs = 1_000_000;
 	let nextId = 1;
 	const intervals = new Map();
+	const timeouts = new Map();
 	return {
 		now: () => nowMs,
 		setInterval: (fn, ms) => {
@@ -37,24 +38,42 @@ function makeFakeTimers() {
 		clearInterval: (id) => {
 			intervals.delete(id);
 		},
+		setTimeout: (fn, ms) => {
+			const id = nextId++;
+			timeouts.set(id, { fn, at: nowMs + Math.max(0, ms || 0) });
+			return id;
+		},
+		clearTimeout: (id) => {
+			timeouts.delete(id);
+		},
 		advance: (ms) => {
 			const target = nowMs + ms;
 			let safety = 0;
 			while (safety++ < 10000) {
 				let soonest = null;
 				for (const [id, entry] of intervals.entries()) {
-					if (entry.nextAt <= target && (!soonest || entry.nextAt < soonest.entry.nextAt)) {
-						soonest = { id, entry };
+					if (entry.nextAt <= target && (!soonest || entry.nextAt < soonest.at)) {
+						soonest = { kind: "interval", id, at: entry.nextAt, entry };
+					}
+				}
+				for (const [id, entry] of timeouts.entries()) {
+					if (entry.at <= target && (!soonest || entry.at < soonest.at)) {
+						soonest = { kind: "timeout", id, at: entry.at, entry };
 					}
 				}
 				if (!soonest) break;
-				nowMs = soonest.entry.nextAt;
-				soonest.entry.nextAt += soonest.entry.ms;
-				soonest.entry.fn();
+				nowMs = soonest.at;
+				if (soonest.kind === "interval") {
+					soonest.entry.nextAt += soonest.entry.ms;
+					soonest.entry.fn();
+				} else {
+					timeouts.delete(soonest.id);
+					soonest.entry.fn();
+				}
 			}
 			nowMs = target;
 		},
-		activeCount: () => intervals.size
+		activeCount: () => intervals.size + timeouts.size
 	};
 }
 
@@ -477,8 +496,9 @@ describe("SF.show runner state machine, timed pre-doors soundcheck, ambience & p
 		assert.equal(st.soundcheck.channels[2].read, false);
 		assert.equal(st.soundcheck.readMics, 2);
 
-		// Manual GO -> cue 2 (doors_walkin, doors_murmur)
+		// Manual GO -> cue 2 (doors_walkin, doors_murmur) — manualMixMode defaults to true so faders/mutes stay put!
 		st = runner.go();
+		assert.equal(st.manualMixMode, true);
 		assert.equal(st.currentIndex, 2);
 		assert.equal(st.currentCue.id, "doors_walkin");
 		assert.equal(st.phase, "doors");
@@ -486,21 +506,30 @@ describe("SF.show runner state machine, timed pre-doors soundcheck, ambience & p
 		assert.equal(st.soundcheck.active, false);
 		assert.equal(ctx.snapshot.strips[9].fader, -12);
 		assert.equal(ctx.snapshot.strips[9].mute, false);
+		assert.ok(st.rpg.nextPrepSteps.length > 0);
+		assert.ok(st.rpg.nextPrepSummary.includes("WalkIn"));
+		assert.ok(st.rpg.narratorHistory.some((h) => h.kind === "cue" && h.phase === "doors" && h.text.includes("Manual faders:")));
 
-		// GO -> cue 3 (welcome_mc, show_quiet)
+		// GO -> cue 3 (welcome_mc, show_quiet) — ch 0 stays muted & at -60 until user moves it manually!
+		ctx.snapshot.strips[0].fader = -60;
+		ctx.snapshot.strips[0].mute = true;
 		st = runner.go();
 		assert.equal(st.currentIndex, 3);
 		assert.equal(st.currentCue.id, "welcome_mc");
 		assert.equal(st.phase, "show");
 		assert.equal(st.ambience.profile, "show_quiet");
-		assert.equal(ctx.snapshot.strips[0].mute, false);
-		assert.equal(ctx.snapshot.strips[0].fader, 0);
+		assert.equal(ctx.snapshot.strips[0].mute, true);
+		assert.equal(ctx.snapshot.strips[0].fader, -60);
+		assert.ok(st.rpg.nextPrepSummary.includes("MC Lav"));
+		assert.ok(st.rpg.narratorHistory.some((h) => h.kind === "cue" && h.phase === "show" && h.text.includes("MC Lav") && h.text.includes("Manual faders:")));
+		assert.ok(st.rpg.nextPrepSteps.some((s) => s.ch === 0 && s.mute === false));
 		assert.equal(tel.markers.length, 4);
 
-		// Prev -> back to doors_walkin
+		// Prev -> back to doors_walkin — user's manual ch 0 state is preserved
+		ctx.snapshot.strips[0].mute = false;
 		st = runner.prev();
 		assert.equal(st.currentIndex, 2);
-		assert.equal(ctx.snapshot.strips[0].mute, true);
+		assert.equal(ctx.snapshot.strips[0].mute, false);
 
 		// Pause halts elapsed clock
 		st = runner.pause();
@@ -606,6 +635,7 @@ describe("SF.show runner state machine, timed pre-doors soundcheck, ambience & p
 			now: timers.now,
 			setInterval: timers.setInterval,
 			clearInterval: timers.clearInterval,
+			manualMixMode: false,
 			storage,
 			tickMs: 5000
 		});
@@ -1647,5 +1677,286 @@ describe("SF.show Wave 15 SoftKey phase advancement & ShowPanel flow hooks", () 
 		nodesById.get("show-lock-fullscreen-sim").props.onClick();
 		assert.deepEqual(flowCalls.fullscreen, [true]);
 		assert.deepEqual(flowCalls.steps, [5, 6]);
+	});
+});
+
+describe("SF.show v3.1 closed-loop inputs, manualMixMode & phase countdown", () => {
+	it("resolves corporate_conference Laptop/WalkIn/Sting as closed-loop direct_line/playback_stereo and propagates strip & scene flags", () => {
+		const { vmCtx, SF } = loadShowEnv();
+		const { ctx } = makeFakeCtx(vmCtx);
+
+		assert.equal(SF.show.MIC_FALLBACKS.direct_line, "pzm_boundary");
+		assert.equal(SF.show.MIC_FALLBACKS.di_box, "pzm_boundary");
+		assert.equal(SF.show.MIC_FALLBACKS.playback_stereo, "pzm_boundary");
+
+		const corp = SF.show.getTemplate("corporate_conference");
+		const check = SF.show.validateTemplate(corp);
+		assert.equal(check.valid, true, check.errors.join("; "));
+		assert.equal(check.errors.length, 0);
+		assert.equal(check.warnings.length, 0);
+
+		const walkIn = corp.inputs.find((i) => i.name === "WalkIn");
+		const laptop = corp.inputs.find((i) => i.name === "Laptop");
+		const sting = corp.inputs.find((i) => i.name === "Sting");
+		assert.equal(walkIn.micId, "playback_stereo");
+		assert.equal(walkIn.inputType, "line");
+		assert.equal(walkIn.closedLoop, true);
+		assert.equal(laptop.micId, "direct_line");
+		assert.equal(laptop.inputType, "line");
+		assert.equal(laptop.closedLoop, true);
+		assert.equal(sting.micId, "playback_stereo");
+		assert.equal(sting.inputType, "line");
+		assert.equal(sting.closedLoop, true);
+
+		// Also verify music_performance DI/line inputs
+		const music = SF.show.getTemplate("music_performance");
+		const bassDi = music.inputs.find((i) => i.name === "Bass DI");
+		const keys = music.inputs.find((i) => i.name === "Keys");
+		const padStr = music.inputs.find((i) => i.name === "Pad/Str");
+		const breakMus = music.inputs.find((i) => i.name === "BreakMus");
+		assert.equal(bassDi.micId, "di_box");
+		assert.equal(bassDi.inputType, "di");
+		assert.equal(bassDi.closedLoop, true);
+		assert.equal(keys.micId, "di_box");
+		assert.equal(keys.closedLoop, true);
+		assert.equal(padStr.micId, "direct_line");
+		assert.equal(padStr.closedLoop, true);
+		assert.equal(breakMus.micId, "playback_stereo");
+		assert.equal(breakMus.closedLoop, true);
+
+		// Fallback test when MICS lacks closed-loop models
+		const savedDirect = SF.acoustics.MICS.direct_line;
+		delete SF.acoustics.MICS.direct_line;
+		const fb = SF.show.resolveMicMeta("direct_line");
+		assert.equal(fb.resolvedId, "pzm_boundary");
+		assert.equal(fb.usedFallback, true);
+		if (savedDirect) SF.acoustics.MICS.direct_line = savedDirect;
+
+		// Propagation onto strip objects and acousticScene.mics
+		SF.show.applyTemplate("corporate_conference", ctx);
+		assert.equal(ctx.snapshot.strips[9].closedLoop, true);
+		assert.equal(ctx.snapshot.strips[9].inputType, "line");
+		assert.equal(ctx.snapshot.strips[10].closedLoop, true);
+		assert.equal(ctx.snapshot.strips[10].inputType, "line");
+		assert.equal(ctx.snapshot.strips[0].closedLoop, false);
+		assert.equal(ctx.snapshot.strips[0].inputType, "mic");
+
+		const mic9 = ctx.acousticScene.mics.find((m) => m.stripId === 9);
+		const mic10 = ctx.acousticScene.mics.find((m) => m.stripId === 10);
+		assert.equal(mic9.closedLoop, true);
+		assert.equal(mic9.inputType, "line");
+		assert.equal(mic10.closedLoop, true);
+		assert.equal(mic10.inputType, "line");
+		if (typeof SF.acoustics.isClosedLoopInput === "function") {
+			assert.equal(SF.acoustics.isClosedLoopInput(mic10.micId, ctx.snapshot.strips[10]), true);
+			assert.equal(SF.acoustics.isClosedLoopInput("sm58", ctx.snapshot.strips[0]), false);
+		}
+	});
+
+	it("keeps manualMixMode=true by default (never moves faders/mutes/send-db) and supports manualMixMode=false opt-in", () => {
+		const { vmCtx, SF, storage } = loadShowEnv();
+		const { ctx } = makeFakeCtx(vmCtx);
+		const corp = SF.show.getTemplate("corporate_conference");
+		const welcomeCue = corp.cues.find((c) => c.id === "welcome_mc");
+
+		// buildCueManualInstructions produces clear summary + structured steps
+		const instr = SF.show.buildCueManualInstructions(welcomeCue, corp);
+		assert.ok(typeof instr.summary === "string" && instr.summary.length > 0);
+		assert.ok(Array.isArray(instr.steps) && instr.steps.length > 0);
+		assert.ok(instr.summary.includes("MC Lav"));
+		assert.ok(instr.steps.some((s) => s.ch === 0 && s.targetDb === 0 && s.mute === false));
+
+		// applyCueActions with manualMixMode: true skips fader, mute, bus_fader, bus_mute, and send db
+		ctx.snapshot.strips[0].fader = -25;
+		ctx.snapshot.strips[0].mute = true;
+		ctx.snapshot.strips[0].sends.M1 = -40;
+		ctx.snapshot.busMasters.FX1.fader = -22;
+		ctx.snapshot.busMasters.FX1.mute = true;
+		SF.show.applyCueActions({
+			id: "manual_test",
+			actions: [
+				{ type: "fader", ch: 0, db: 0 },
+				{ type: "mute", ch: 0, mute: false },
+				{ type: "bus_fader", bus: "FX1", db: -8 },
+				{ type: "bus_mute", bus: "FX1", mute: false },
+				{ type: "send", ch: 0, bus: "M1", db: -12, pre: true, assigned: true }
+			]
+		}, ctx, { manualMixMode: true });
+		assert.equal(ctx.snapshot.strips[0].fader, -25);
+		assert.equal(ctx.snapshot.strips[0].mute, true);
+		assert.equal(ctx.snapshot.strips[0].sends.M1, -40);
+		assert.equal(ctx.snapshot.busMasters.FX1.fader, -22);
+		assert.equal(ctx.snapshot.busMasters.FX1.mute, true);
+		assert.equal(ctx.snapshot.strips[0].mixPrePost.M1, true);
+		assert.equal(ctx.snapshot.strips[0].mixAssigns.M1, true);
+
+		// Opt-in manualMixMode: false STILL auto-applies faders & mutes
+		const runner = SF.show.createRunner({
+			getCtx: () => ctx,
+			storage,
+			manualMixMode: false,
+			autoRecord: false
+		});
+		runner.load("corporate_conference", { apply: true });
+		assert.equal(runner.getState().manualMixMode, false);
+		runner.go(); // placement
+		runner.go(); // soundcheck
+		runner.go(); // doors_walkin
+		runner.go(); // welcome_mc -> auto-moves ch 0 to 0 dB unmuted
+		assert.equal(ctx.snapshot.strips[0].fader, 0);
+		assert.equal(ctx.snapshot.strips[0].mute, false);
+
+		// Toggling setManualMixMode(true) persists and populates nextPrepSteps
+		const toggled = runner.setManualMixMode(true);
+		assert.equal(toggled.manualMixMode, true);
+		assert.ok(toggled.rpg.nextPrepSteps.length > 0);
+		const reloaded = SF.show.createRunner({ getCtx: () => ctx, storage, autoRecord: false });
+		assert.equal(reloaded.getState().manualMixMode, true);
+		reloaded.dispose();
+		runner.dispose();
+	});
+
+	it("runs visual & audible phase countdown 3->2->1->GO! without moving faders, and supports skipCountdown & cancelCountdown", () => {
+		const { vmCtx, SF, storage } = loadShowEnv();
+		const { ctx } = makeFakeCtx(vmCtx);
+		const timers = makeFakeTimers();
+		const audioCalls = [];
+		const cdEvents = [];
+		SF.audio = {
+			playCountdownCue(step, label, opts) {
+				audioCalls.push({ step, label, opts });
+				return { played: true, step };
+			}
+		};
+		const unsubCd = SF.bus.on("show:countdown", (payload) => cdEvents.push(payload));
+
+		const runner = SF.show.createRunner({
+			getCtx: () => ctx,
+			storage,
+			now: timers.now,
+			setInterval: timers.setInterval,
+			clearInterval: timers.clearInterval,
+			setTimeout: timers.setTimeout,
+			clearTimeout: timers.clearTimeout,
+			phaseCountdownEnabled: true,
+			phaseCountdownSec: 3,
+			phaseCountdownAudio: true,
+			autoRecord: false
+		});
+
+		runner.load("corporate_conference", { apply: true });
+		let st = runner.go(); // idle -> cue 0 (placement) starts immediately
+		assert.equal(st.phase, "placement");
+		assert.equal(st.phaseCountdown.active, false);
+
+		// Trigger phase change placement -> soundcheck via advancePhase() -> starts 3s countdown!
+		st = runner.advancePhase();
+		assert.equal(st.phase, "placement");
+		assert.equal(st.phaseCountdown.active, true);
+		assert.equal(st.phaseCountdown.secondsLeft, 3);
+		assert.equal(st.phaseCountdown.toPhase, "soundcheck");
+		assert.ok(st.phaseCountdown.narratorPrep.includes("Standby for PHASE 1: SOUND CHECK in 3s"));
+		assert.ok(Array.isArray(st.phaseCountdown.prepSteps) && st.phaseCountdown.prepSteps.length > 0);
+		assert.deepEqual(audioCalls.map((c) => c.step), [3]);
+
+		// Tick 3 -> 2
+		timers.advance(1000);
+		st = runner.getState();
+		assert.equal(st.phaseCountdown.active, true);
+		assert.equal(st.phaseCountdown.secondsLeft, 2);
+		assert.deepEqual(audioCalls.map((c) => c.step), [3, 2]);
+
+		// Tick 2 -> 1
+		timers.advance(1000);
+		st = runner.getState();
+		assert.equal(st.phaseCountdown.active, true);
+		assert.equal(st.phaseCountdown.secondsLeft, 1);
+		assert.deepEqual(audioCalls.map((c) => c.step), [3, 2, 1]);
+
+		// Keep a user fader position on ch 9 before commit -> must NOT move in manualMixMode!
+		ctx.snapshot.strips[9].fader = -18;
+		ctx.snapshot.strips[9].mute = false;
+
+		// Tick 1 -> 0 (GO! commits soundcheck without moving ch 9!)
+		timers.advance(1000);
+		st = runner.getState();
+		assert.equal(st.phaseCountdown.active, false);
+		assert.equal(st.phaseCountdown.isGo, true);
+		assert.equal(st.phase, "soundcheck");
+		assert.equal(ctx.snapshot.strips[9].fader, -18);
+		assert.equal(ctx.snapshot.strips[9].mute, false);
+		assert.deepEqual(audioCalls.map((c) => c.step), [3, 2, 1, 0]);
+
+		// After 600ms, isGo clears cleanly
+		timers.advance(600);
+		assert.equal(runner.getState().phaseCountdown.isGo, false);
+
+		// 2nd press of go() skips straight to GO! (doors_walkin)
+		audioCalls.length = 0;
+		st = runner.go(); // starts countdown for doors_walkin
+		assert.equal(st.phaseCountdown.active, true);
+		assert.equal(st.phaseCountdown.toPhase, "doors");
+		st = runner.go(); // 2nd press calls skipCountdown()!
+		assert.equal(st.phaseCountdown.active, false);
+		assert.equal(st.phaseCountdown.isGo, false);
+		assert.equal(st.phase, "doors");
+		assert.deepEqual(audioCalls.map((c) => c.step), [3, 0]);
+
+		// cancelCountdown() aborts cleanly without changing phase
+		st = runner.advancePhase(); // starts countdown for show
+		assert.equal(st.phaseCountdown.active, true);
+		st = runner.cancelCountdown();
+		assert.equal(st.phaseCountdown.active, false);
+		assert.equal(st.phaseCountdown.targetCueIdx, null);
+		assert.equal(st.phase, "doors");
+		timers.advance(5000);
+		assert.equal(runner.getState().phase, "doors");
+
+		// setPhaseCountdownConfig updates settings & audioEnabled
+		audioCalls.length = 0;
+		st = runner.setPhaseCountdownConfig({ seconds: 2, audioEnabled: false });
+		assert.equal(st.countdownConfig.seconds, 2);
+		assert.equal(st.countdownConfig.audioEnabled, false);
+		runner.startPhaseCountdown(3);
+		assert.equal(audioCalls.length, 0);
+		assert.equal(runner.getState().phaseCountdown.secondsLeft, 2);
+		runner.cancelCountdown();
+
+		assert.ok(cdEvents.length >= 6);
+		unsubCd();
+		runner.dispose();
+		assert.equal(timers.activeCount(), 0);
+	});
+
+	it("auto-triggers countdown in practice mode when approaching a new phase boundary", () => {
+		const { vmCtx, SF, storage } = loadShowEnv();
+		const { ctx } = makeFakeCtx(vmCtx);
+		const timers = makeFakeTimers();
+		const runner = SF.show.createRunner({
+			getCtx: () => ctx,
+			storage,
+			now: timers.now,
+			setInterval: timers.setInterval,
+			clearInterval: timers.clearInterval,
+			setTimeout: timers.setTimeout,
+			clearTimeout: timers.clearTimeout,
+			phaseCountdownEnabled: true,
+			phaseCountdownSec: 3,
+			autoRecord: false,
+			tickMs: 1000
+		});
+		runner.load("corporate_awards_gala", { apply: true });
+		runner.setMode("practice");
+		runner.go(); // cue 0: rig_placement (duration 45s)
+		timers.advance(42_000); // rem = 3s -> triggers countdown to soundcheck!
+		let st = runner.getState();
+		assert.equal(st.phase, "placement");
+		assert.equal(st.phaseCountdown.active, true);
+		assert.equal(st.phaseCountdown.toPhase, "soundcheck");
+		timers.advance(3_000); // completes countdown -> commits soundcheck exactly once
+		st = runner.getState();
+		assert.equal(st.phase, "soundcheck");
+		assert.equal(st.currentCue.id, "soundcheck");
+		runner.dispose();
 	});
 });

@@ -49,7 +49,7 @@ function loadAcoustics() {
 
 test("all 10 Shure lavalier/headset/earset IDs resolve with complete schema (no BETA 98H/C)", () => {
 	const A = loadAcoustics();
-	assert.equal(Object.keys(A.MICS).length, 27, "expected 15 existing + 10 Shure lav + 2 Shure PTT podium mics");
+	assert.equal(Object.keys(A.MICS).length, 30, "expected 15 existing + 10 Shure lav + 2 Shure PTT podium mics + 3 closed-loop line/DI inputs");
 	assert.equal(A.MICS.beta98hc, undefined);
 	assert.equal(A.MICS.shure_beta98hc, undefined);
 

@@ -1,0 +1,211 @@
+/* === M1 === */
+:root {
+  --sf-bg: #0D1017;
+  --sf-panel: #13171F;
+  --sf-inset: #090B0F;
+  --sf-border: #222938;
+  --sf-border-hi: #2D374B;
+  --sf-text: #E8EDF5;
+  --sf-text-dim: #B8C4D8;
+  --sf-muted: #8E9BB0;
+  --sf-cyan: #22A7F0;
+  --sf-green: #10B981;
+  --sf-amber: #F59E0B;
+  --sf-red: #E53935;
+  --sf-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --sf-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.sf-panel {
+  background-color: var(--sf-panel);
+  border: 1px solid var(--sf-border);
+  border-radius: 0.5rem;
+  padding: 1rem;
+  color: var(--sf-text);
+}
+
+.sf-card {
+  background-color: var(--sf-bg);
+  border: 1px solid var(--sf-border);
+  border-radius: 0.375rem;
+  padding: 0.75rem;
+  color: var(--sf-text);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.sf-card:hover {
+  border-color: var(--sf-border-hi);
+}
+
+.sf-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  padding: 0.375rem 0.75rem;
+  border-radius: 0.375rem;
+  border: 1px solid var(--sf-border-hi);
+  background-color: #181E2B;
+  color: var(--sf-text);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+
+.sf-btn:hover:not(:disabled) {
+  border-color: var(--sf-cyan);
+  background-color: #1D2738;
+}
+
+.sf-btn:focus-visible {
+  outline: 2px solid var(--sf-cyan);
+  outline-offset: 1px;
+}
+
+.sf-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sf-btn-primary {
+  background-color: var(--sf-cyan);
+  border-color: #5AC2FA;
+  color: #071018;
+  font-weight: 600;
+}
+
+.sf-btn-primary:hover:not(:disabled) {
+  background-color: #3CB4F4;
+  border-color: #7AD0FF;
+}
+
+.sf-btn-danger {
+  background-color: #2B1214;
+  border-color: var(--sf-red);
+  color: #FCA5A5;
+  font-weight: 600;
+}
+
+.sf-btn-danger:hover:not(:disabled) {
+  background-color: #3B1619;
+  border-color: #F87171;
+  color: #FEE2E2;
+}
+
+.sf-input {
+  width: 100%;
+  background-color: var(--sf-inset);
+  border: 1px solid var(--sf-border);
+  border-radius: 0.375rem;
+  padding: 0.375rem 0.625rem;
+  font-size: 0.75rem;
+  color: var(--sf-text);
+  font-family: var(--sf-sans);
+  transition: border-color 140ms ease;
+}
+
+.sf-input::placeholder {
+  color: var(--sf-muted);
+}
+
+.sf-input:focus {
+  outline: none;
+  border-color: var(--sf-cyan);
+}
+
+.sf-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.sf-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.5rem;
+  border-radius: 9999px;
+  border: 1px solid var(--sf-border-hi);
+  background-color: #181E2B;
+  color: var(--sf-text-dim);
+  font-family: var(--sf-mono);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.sf-badge-cyan {
+  border-color: rgba(34, 167, 240, 0.45);
+  background-color: rgba(34, 167, 240, 0.14);
+  color: #7AD0FF;
+}
+
+.sf-badge-green {
+  border-color: rgba(16, 185, 129, 0.45);
+  background-color: rgba(16, 185, 129, 0.14);
+  color: #6EE7B7;
+}
+
+.sf-badge-amber {
+  border-color: rgba(245, 158, 11, 0.45);
+  background-color: rgba(245, 158, 11, 0.14);
+  color: #FCD34D;
+}
+
+.sf-badge-red {
+  border-color: rgba(229, 57, 53, 0.5);
+  background-color: rgba(229, 57, 53, 0.16);
+  color: #FCA5A5;
+}
+
+.sf-grid-auto {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0.75rem;
+}
+
+.sf-scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: #2D374B #0D1017;
+}
+
+.sf-scroll-thin::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.sf-scroll-thin::-webkit-scrollbar-track {
+  background: #0D1017;
+}
+
+.sf-scroll-thin::-webkit-scrollbar-thumb {
+  background-color: #2D374B;
+  border-radius: 3px;
+}
+
+.sf-scroll-thin::-webkit-scrollbar-thumb:hover {
+  background-color: #3D4B66;
+}
+
+@keyframes sf-rec-pulse {
+  0%, 100% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 rgba(229, 57, 53, 0.65);
+  }
+  50% {
+    opacity: 0.55;
+    box-shadow: 0 0 0 5px rgba(229, 57, 53, 0);
+  }
+}
+
+.sf-rec-dot {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 9999px;
+  background-color: var(--sf-red);
+  animation: sf-rec-pulse 1.2s ease-in-out infinite;
+}

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-SonicForge Qu Studio v2.8 — Comprehensive Headless Chromium + WebAudio E2E Suite.
+SonicForge Qu Studio v2.9 — Comprehensive Headless Chromium + WebAudio E2E Suite.
 
 Runs against an isolated server instance spawned on an ephemeral TCP port with a
 temporary --data-dir and scratch TMPDIR so running daemons on ports 3000 / 51325
@@ -19,6 +19,7 @@ Checks:
  10. Zero console errors / page errors / local HTTP >= 400 errors across the entire session
  11. v2.5 Gain Staging, PAFL Room-Bypass, Venue3D Mini Console & Show Builder/Stems/Scenarios
  12. v2.8 6-Step Flow Wizard, 3D Drag & Drop, Fullscreen Show Lock, SoftKey Phase Control, FP Processing Rect & 1.45x Gain
+ 13. v2.9 Procedural Show & Scenario Generator (Show tab & 3D Venue HUD)
 """
 
 from __future__ import annotations
@@ -2470,6 +2471,135 @@ def check_12_v28_wave15(page: Any) -> Dict[str, Any]:
     }
 
 
+def check_13_v29_procedural(page: Any) -> Dict[str, Any]:
+    # 1. Open Show tab and confirm procedural panel is visible
+    page.evaluate("() => window.scrollTo(0, 0)")
+    page.locator('[data-testid="show-tab"]').click()
+    page.locator('[data-testid="panel-show"]').wait_for(state="visible", timeout=8000)
+    proc_panel = page.locator('[data-testid="show-procedural-panel"]')
+    proc_panel.wait_for(state="visible", timeout=8000)
+
+    # 2. Generate deterministic Club Band Night (Pro, seed 4242)
+    page.locator('[data-testid="proc-archetype-select"]').select_option("club_band_night")
+    page.locator('[data-testid="proc-difficulty-select"]').select_option("pro")
+    page.locator('[data-testid="proc-seed-input"]').fill("4242")
+    page.locator('[data-testid="proc-generate-show"]').click()
+    page.wait_for_timeout(250)
+
+    # 3. Validate generated template metadata, schema validation, and 5 phases
+    tpl_check = page.evaluate(
+        """() => {
+            const st = window.SF.show.getRunner().getState();
+            const tpl = st && st.template;
+            if (!tpl) return { ok: false, reason: "no_template" };
+            const val = window.SF.show.validateTemplate(tpl);
+            const phases = Array.from(new Set((tpl.cues || []).map(c => c.phase)));
+            return {
+                ok: true,
+                id: tpl.id,
+                name: tpl.name,
+                procedural: tpl.procedural,
+                seed: tpl.seed,
+                archetype: tpl.archetype,
+                difficulty: tpl.difficulty,
+                valid: val && val.valid,
+                errors: (val && val.errors) || [],
+                warnings: (val && val.warnings) || [],
+                phases,
+                cueCount: (tpl.cues || []).length,
+                inputCount: (tpl.inputs || []).length,
+                scenarioSpecCount: (tpl.proceduralScenarios || []).length,
+            };
+        }"""
+    )
+    assert tpl_check.get("ok"), f"Procedural show template missing after generate: {tpl_check}"
+    assert tpl_check["procedural"] is True, f"Expected template.procedural === true: {tpl_check}"
+    assert tpl_check["seed"] == "4242", f"Expected template.seed === '4242': {tpl_check}"
+    assert tpl_check["archetype"] == "club_band_night", f"Expected archetype 'club_band_night': {tpl_check}"
+    assert tpl_check["difficulty"] == "pro", f"Expected difficulty 'pro': {tpl_check}"
+    assert tpl_check["valid"] is True and len(tpl_check["errors"]) == 0, (
+        f"Generated procedural template failed validateTemplate: {tpl_check}"
+    )
+    for req_phase in ("placement", "soundcheck", "doors", "show", "outro"):
+        assert req_phase in tpl_check["phases"], f"Missing phase {req_phase!r} in generated show: {tpl_check['phases']}"
+
+    proc_badge = page.locator('[data-testid="show-procedural-badge"]')
+    seed_badge = page.locator('[data-testid="show-procedural-seed-badge"]')
+    proc_badge.wait_for(state="visible", timeout=5000)
+    seed_badge.wait_for(state="visible", timeout=5000)
+    seed_badge_txt = (seed_badge.inner_text() or "").strip()
+    assert "4242" in seed_badge_txt, f"Expected seed '4242' in show-procedural-seed-badge, got {seed_badge_txt!r}"
+
+    # 4. Roll a procedural scenario from Show tab
+    page.locator('[data-testid="proc-roll-scenario"]').click()
+    page.wait_for_timeout(200)
+    scen_after_show = page.evaluate(
+        """() => {
+            const st = window.SF.show.getRunner().getState();
+            const active = (st && st.scenarios && st.scenarios.active) || [];
+            const defs = active.map(a => {
+                const d = (window.SF.show.SCENARIOS && window.SF.show.SCENARIOS[a.id]) || null;
+                return { id: a.id, title: a.title || (d && d.title), procedural: Boolean(d && d.procedural), faultType: d && d.faultType };
+            });
+            return { count: active.length, active: defs };
+        }"""
+    )
+    assert scen_after_show["count"] >= 1, f"Expected >= 1 active scenario after proc-roll-scenario: {scen_after_show}"
+    assert scen_after_show["active"][0]["procedural"] is True, (
+        f"Expected active[0] in SF.show.SCENARIOS to have procedural === true: {scen_after_show}"
+    )
+    first_ids = {item["id"] for item in scen_after_show["active"]}
+
+    # 5. Switch to Venue 3D tab, verify alert + Roll Fault button, roll another scenario
+    page.evaluate("() => window.scrollTo(0, 0)")
+    page.locator('[data-testid="tab-venue"]').click()
+    page.locator('[data-testid="panel-venue"]').wait_for(state="visible", timeout=8000)
+    venue_alert = page.locator('[data-testid="venue-scenario-alert"]')
+    venue_roll = page.locator('[data-testid="venue-roll-procedural-scenario"]')
+    venue_alert.wait_for(state="visible", timeout=8000)
+    venue_roll.wait_for(state="visible", timeout=8000)
+    alert_before_txt = (venue_alert.inner_text() or "").strip()
+    assert len(alert_before_txt) > 0, "venue-scenario-alert rendered empty text for procedural scenario"
+
+    venue_roll.click()
+    page.wait_for_timeout(200)
+    scen_after_venue = page.evaluate(
+        """() => {
+            const st = window.SF.show.getRunner().getState();
+            const active = (st && st.scenarios && st.scenarios.active) || [];
+            const defs = active.map(a => {
+                const d = (window.SF.show.SCENARIOS && window.SF.show.SCENARIOS[a.id]) || null;
+                return { id: a.id, title: a.title || (d && d.title), procedural: Boolean(d && d.procedural), faultType: d && d.faultType };
+            });
+            return { count: active.length, active: defs };
+        }"""
+    )
+    assert scen_after_venue["count"] >= 1, f"Expected >= 1 active scenario after venue roll: {scen_after_venue}"
+    assert any(item["procedural"] for item in scen_after_venue["active"]), (
+        f"Expected at least one procedural scenario active after venue roll: {scen_after_venue}"
+    )
+    second_ids = {item["id"] for item in scen_after_venue["active"]}
+    assert (
+        scen_after_venue["count"] > scen_after_show["count"]
+        or bool(second_ids - first_ids)
+    ), f"Expected venue roll to add a procedural scenario or new id: before={scen_after_show}, after={scen_after_venue}"
+
+    # Clean up runner cleanly before Check 10 error audit
+    page.evaluate("() => { const r = window.SF.show.getRunner(); if (r && r.stop) r.stop(); }")
+
+    return {
+        "templateId": tpl_check["id"],
+        "seed": tpl_check["seed"],
+        "archetype": tpl_check["archetype"],
+        "phases": tpl_check["phases"],
+        "cueCount": tpl_check["cueCount"],
+        "scenarioSpecs": tpl_check["scenarioSpecCount"],
+        "showRolledCount": scen_after_show["count"],
+        "venueRolledCount": scen_after_venue["count"],
+        "venueAlertPreview": alert_before_txt[:60],
+    }
+
+
 def main() -> int:
     scratch_tmp = Path(tempfile.mkdtemp(prefix="sf_e2e_tmp_"))
     data_dir = Path(tempfile.mkdtemp(prefix="sf_e2e_data_"))
@@ -2564,6 +2694,9 @@ def main() -> int:
                 results["check12_v28_wave15"] = check_12_v28_wave15(page)
                 print(f"[PASS] Check 12 — v2.8 Flow Wizard, 3D Drag/Fullscreen/SoftKeys, FP Proc Rect & 1.45x Gain: {results['check12_v28_wave15']}")
 
+                results["check13_v29_procedural"] = check_13_v29_procedural(page)
+                print(f"[PASS] Check 13 — v2.9 Procedural Show & Scenario Generator: {results['check13_v29_procedural']}")
+
                 errors.assert_clean()
                 results["check10_zero_errors"] = {
                     "consoleErrors": 0,
@@ -2580,7 +2713,7 @@ def main() -> int:
             finally:
                 browser.close()
 
-        print("[ALL PASS] 12/12 E2E checks passed.")
+        print("[ALL PASS] 13/13 E2E checks passed.")
         return 0
     except Exception as exc:
         import traceback

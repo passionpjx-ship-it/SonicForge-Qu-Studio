@@ -2544,20 +2544,47 @@ var Venue3D = ({
 											})
 										]
 									}),
-									scenarioHighlight.primary && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-										"data-testid": "venue-scenario-alert",
-										className: "sf-v3d-scenario-alert",
-										children: [
-											/* @__PURE__ */ import_jsx_runtime.jsx(Radio, { className: "w-3 h-3 text-[#FCA5A5]" }),
-											/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-												children: scenarioHighlight.primary.title || scenarioHighlight.primary.id
-											}),
-											typeof scenarioHighlight.primary.ch === "number" && /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-												className: "px-1 py-0.5 rounded bg-black/35 text-[#FECACA]",
-												children: ["CH ", String(scenarioHighlight.primary.ch + 1).padStart(2, "0")]
-											})
-										]
-									})
+									scenarioHighlight.primary && (() => {
+										const entry = scenarioHighlight.primary;
+										const def = (showApi && showApi.SCENARIOS && entry.id && showApi.SCENARIOS[entry.id]) || {};
+										const scTitle = entry.title || def.title || entry.id || "Active Fault";
+										const scDesc = entry.description || def.description || "";
+										const scCat = entry.category || def.category || "";
+										const isProc = Boolean(entry.procedural || def.procedural);
+										return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											"data-testid": "venue-scenario-alert",
+											className: "sf-v3d-scenario-alert",
+											style: { flexDirection: "column", alignItems: "flex-end", gap: "3px", maxWidth: "300px" },
+											title: scDesc || scTitle,
+											children: [
+												/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+													className: "flex items-center gap-1.5 flex-wrap justify-end",
+													children: [
+														/* @__PURE__ */ import_jsx_runtime.jsx(Radio, { className: "w-3 h-3 text-[#FCA5A5] shrink-0" }),
+														isProc && /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+															className: "px-1 py-0.5 rounded bg-[#4C1D95]/90 border border-[#A78BFA]/70 text-[#EDE9FE] text-[9px] font-bold tracking-wide",
+															children: "PROC"
+														}),
+														/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+															children: scTitle
+														}),
+														scCat && /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+															className: "px-1 py-0.5 rounded bg-black/30 text-[#FDE68A] text-[9px] uppercase",
+															children: scCat
+														}),
+														typeof entry.ch === "number" && /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+															className: "px-1 py-0.5 rounded bg-black/35 text-[#FECACA]",
+															children: ["CH ", String(entry.ch + 1).padStart(2, "0")]
+														})
+													]
+												}),
+												scDesc && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+													className: "text-[9px] font-normal text-[#FECACA]/90 text-right leading-tight truncate max-w-[280px]",
+													children: scDesc
+												})
+											]
+										});
+									})()
 								]
 							}),
 							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -2906,6 +2933,24 @@ var Venue3D = ({
 												onClick: handleShowBuildFromRig,
 												className: "sf-v3d-btn is-amber",
 												children: "Build From 3D Rig"
+											}),
+											/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+												type: "button",
+												"data-testid": "venue-roll-procedural-scenario",
+												disabled: !runnerRefObj || !((SF.procedural && typeof SF.procedural.triggerRandomProceduralScenario === "function") || (SF.show && typeof SF.show.triggerRandomProceduralScenario === "function")),
+												onClick: () => {
+													const procApi = (SF.procedural && typeof SF.procedural.triggerRandomProceduralScenario === "function")
+														? SF.procedural
+														: ((SF.show && typeof SF.show.triggerRandomProceduralScenario === "function") ? SF.show : null);
+													if (!procApi || !runnerRefObj) return;
+													try {
+														procApi.triggerRandomProceduralScenario({}, runnerRefObj);
+													} catch {}
+												},
+												className: "sf-v3d-btn",
+												style: { background: "#23173A", borderColor: "#8B5CF6", color: "#DDD6FE" },
+												title: "Inject a random procedural fault scenario into the active show",
+												children: "Roll Fault"
 											})
 										]
 									}),

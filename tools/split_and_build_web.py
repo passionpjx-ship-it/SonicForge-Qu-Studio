@@ -50,6 +50,7 @@ CHUNKS = [
     ("35_CoachPanel.js", 0, 0),
     ("36_AcousticDesigner.js", 0, 0),
     ("37_showTemplates.js", 0, 0),
+    ("39_proceduralShowGen.js", 0, 0),
     ("38_ShowPanel.js", 0, 0),
     ("18_App_main.js", 50731, 51958),
 ]

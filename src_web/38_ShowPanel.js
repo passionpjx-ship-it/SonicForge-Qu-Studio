@@ -63,7 +63,12 @@ var SF = globalThis.SF = globalThis.SF || {};
 		".sf-rpg-obj.is-done{background:#0D1F19;border-color:#1E4E3D;color:#A7F3D0}",
 		".sf-rpg-ptt-btn{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:8px;border:1px solid #3B82F6;background:#10223B;color:#BFDBFE;font-size:12px;font-weight:700;cursor:pointer}",
 		".sf-rpg-ptt-btn.is-live{border-color:#10B981;background:#0F3428;color:#A7F3D0;box-shadow:0 0 0 2px rgba(16,185,129,.25)}",
-		".sf-rpg-overlay{position:fixed;top:60px;right:16px;z-index:60;width:340px;max-width:calc(100vw - 32px);background:rgba(13,17,24,.96);border:1px solid #2A3B56;border-radius:10px;padding:11px 12px;box-shadow:0 12px 32px rgba(0,0,0,.55);color:#E8EDF5;backdrop-filter:blur(8px)}"
+		".sf-rpg-overlay{position:fixed;top:60px;right:16px;z-index:60;width:340px;max-width:calc(100vw - 32px);background:rgba(13,17,24,.96);border:1px solid #2A3B56;border-radius:10px;padding:11px 12px;box-shadow:0 12px 32px rgba(0,0,0,.55);color:#E8EDF5;backdrop-filter:blur(8px)}",
+		".sf-show-proc-card{background:linear-gradient(90deg,rgba(139,92,246,.11),rgba(19,23,31,.98));border:1px solid rgba(139,92,246,.42);border-radius:10px;padding:12px 14px}",
+		".sf-show-btn-proc{background:#23173A;border-color:#8B5CF6;color:#DDD6FE}",
+		".sf-show-btn-proc:hover:not(:disabled){background:#312052;border-color:#A78BFA;color:#F5F3FF}",
+		".sf-show-proc-notice{font-size:11px;border-radius:6px;padding:6px 10px;border:1px solid rgba(139,92,246,.35);background:rgba(17,12,30,.75);color:#DDD6FE}",
+		".sf-show-proc-notice.is-err{border-color:rgba(229,57,53,.5);background:rgba(45,14,18,.75);color:#FECACA}"
 	].join("\n");
 
 	if (typeof ns.injectCss === "function") {
@@ -269,6 +274,22 @@ var SF = globalThis.SF = globalThis.SF || {};
 		var selectedFohModel = fohModelHook[0];
 		var setSelectedFohModel = fohModelHook[1];
 
+		var procArchHook = import_react.useState("random");
+		var procArchetype = procArchHook[0];
+		var setProcArchetype = procArchHook[1];
+
+		var procDiffHook = import_react.useState("pro");
+		var procDifficulty = procDiffHook[0];
+		var setProcDifficulty = procDiffHook[1];
+
+		var procSeedHook = import_react.useState("");
+		var procSeed = procSeedHook[0];
+		var setProcSeed = procSeedHook[1];
+
+		var procNoticeHook = import_react.useState(null);
+		var procNotice = procNoticeHook[0];
+		var setProcNotice = procNoticeHook[1];
+
 		import_react.useEffect(function () {
 			if (!runner) return;
 			setRunState(runner.getState());
@@ -362,6 +383,97 @@ var SF = globalThis.SF = globalThis.SF || {};
 				}
 			} catch (err) {
 				setNotice("Export failed: " + String(err && err.message ? err.message : err));
+			}
+		};
+
+		var procMod = ns.procedural || ns.show;
+		var getProcFn = function (name) {
+			if (ns.procedural && typeof ns.procedural[name] === "function") return { api: ns.procedural, fn: ns.procedural[name] };
+			if (ns.show && typeof ns.show[name] === "function") return { api: ns.show, fn: ns.show[name] };
+			return null;
+		};
+		var hasProcGen = Boolean(procMod && getProcFn("generateAndLoadProceduralShow"));
+		var hasProcRoll = Boolean(procMod && getProcFn("triggerRandomProceduralScenario"));
+		var hasProcSeed = Boolean(procMod && getProcFn("randomSeed"));
+
+		var handleRandomizeSeed = function () {
+			var found = getProcFn("randomSeed");
+			if (!found) {
+				setProcNotice({ ok: false, text: "Procedural generator API (randomSeed) is unavailable." });
+				return;
+			}
+			try {
+				var nextSeed = String(found.fn.call(found.api));
+				setProcSeed(nextSeed);
+				setProcNotice({ ok: true, text: "Randomized seed #" + nextSeed });
+			} catch (err) {
+				setProcNotice({ ok: false, text: "Seed randomize failed: " + String(err && err.message ? err.message : err) });
+			}
+		};
+
+		var handleGenerateProceduralShow = function () {
+			var found = getProcFn("generateAndLoadProceduralShow");
+			if (!found) {
+				var unavailMsg = "Procedural show generator unavailable (SF.procedural not loaded).";
+				setProcNotice({ ok: false, text: unavailMsg });
+				setNotice(unavailMsg);
+				return;
+			}
+			try {
+				var trimmedSeed = String(procSeed || "").trim();
+				var res = found.fn.call(found.api, {
+					archetype: procArchetype || "random",
+					difficulty: procDifficulty || "pro",
+					seed: trimmedSeed || undefined
+				});
+				var genTpl = res && res.template;
+				if (!genTpl || !genTpl.id) {
+					var badMsg = "Procedural generator returned no valid template.";
+					setProcNotice({ ok: false, text: badMsg });
+					setNotice(badMsg);
+					return;
+				}
+				setSelectedTplId(genTpl.id);
+				templates = showMod.listTemplates();
+				if (res.state) setRunState(res.state);
+				var chCount = Array.isArray(genTpl.inputs) ? genTpl.inputs.length : 0;
+				var scCount = Array.isArray(genTpl.proceduralScenarios) ? genTpl.proceduralScenarios.length : 0;
+				var valNote = (res.validation && res.validation.valid === false) ? " · Validation warning" : "";
+				var okMsg = "Generated '" + (genTpl.name || genTpl.id) + "' · Seed #" + (genTpl.seed != null ? genTpl.seed : "auto") + " · " + chCount + " ch · " + scCount + " scenario" + (scCount === 1 ? "" : "s") + valNote;
+				setProcNotice({ ok: !(res.validation && res.validation.valid === false), text: okMsg });
+				setNotice(okMsg);
+			} catch (err) {
+				var errMsg = "Procedural generate failed: " + String(err && err.message ? err.message : err);
+				setProcNotice({ ok: false, text: errMsg });
+				setNotice(errMsg);
+			}
+		};
+
+		var handleRollProceduralScenario = function () {
+			var found = getProcFn("triggerRandomProceduralScenario");
+			if (!found) {
+				var unavailMsg = "Procedural scenario roller unavailable (SF.procedural not loaded).";
+				setProcNotice({ ok: false, text: unavailMsg });
+				setNotice(unavailMsg);
+				return;
+			}
+			try {
+				var res = found.fn.call(found.api, { difficulty: procDifficulty || "pro" }, runner);
+				var scObj = (res && (res.scenario || res.entry)) || null;
+				var scTitle = (scObj && (scObj.title || scObj.id)) || "Procedural Scenario";
+				if (scObj && scObj.id && showMod.SCENARIOS && showMod.SCENARIOS[scObj.id]) {
+					setSelectedScenarioId(scObj.id);
+				}
+				if (res && res.state) setRunState(res.state);
+				var catTag = (scObj && scObj.category) ? (" [" + scObj.category + "]") : "";
+				var seedTag = (scObj && scObj.seed != null && String(scObj.seed) !== "") ? (" · Seed #" + scObj.seed) : "";
+				var okMsg = "Rolled scenario: " + scTitle + catTag + seedTag;
+				setProcNotice({ ok: true, text: okMsg });
+				setNotice(okMsg);
+			} catch (err) {
+				var errMsg = "Roll scenario failed: " + String(err && err.message ? err.message : err);
+				setProcNotice({ ok: false, text: errMsg });
+				setNotice(errMsg);
 			}
 		};
 
@@ -634,6 +746,16 @@ var SF = globalThis.SF = globalThis.SF || {};
 											className: "sf-show-pill",
 											children: "Room: " + (tpl ? tpl.roomPreset : "—")
 										}),
+										tpl && tpl.procedural === true && import_jsx_runtime.jsx("span", {
+											"data-testid": "show-procedural-badge",
+											className: "sf-show-pill sf-show-pill-purple",
+											children: "PROCEDURAL"
+										}),
+										tpl && tpl.procedural === true && tpl.seed != null && String(tpl.seed) !== "" && import_jsx_runtime.jsx("span", {
+											"data-testid": "show-procedural-seed-badge",
+											className: "sf-show-pill sf-show-pill-purple sf-show-mono",
+											children: "Seed #" + tpl.seed
+										}),
 										shureCount > 0 && import_jsx_runtime.jsx("span", {
 											className: fallbackMicCount > 0 ? "sf-show-pill sf-show-pill-amber" : "sf-show-pill sf-show-pill-ok",
 											children: fallbackMicCount > 0
@@ -683,9 +805,12 @@ var SF = globalThis.SF = globalThis.SF || {};
 									value: selectedTplId,
 									onChange: function (e) { setSelectedTplId(e.target.value); },
 									children: templates.map(function (t) {
+										var procTag = t.procedural === true
+											? (" [PROC" + (t.seed != null && String(t.seed) !== "" ? " #" + t.seed : "") + "]")
+											: "";
 										return import_jsx_runtime.jsx("option", {
 											value: t.id,
-											children: t.name + " (" + t.inputs.length + " ch · " + t.cues.length + " cues · " + fmtTime(showMod.getTotalDurationSec(t)) + ")"
+											children: t.name + procTag + " (" + t.inputs.length + " ch · " + t.cues.length + " cues · " + fmtTime(showMod.getTotalDurationSec(t)) + ")"
 										}, t.id);
 									})
 								}),
@@ -834,6 +959,125 @@ var SF = globalThis.SF = globalThis.SF || {};
 						notice && import_jsx_runtime.jsx("div", {
 							className: "text-[11px] sf-show-mono text-[#7DD3FC] bg-[#0B1928] border border-[#1E3B57] rounded px-2.5 py-1.5",
 							children: notice
+						})
+					]
+				}),
+
+				// 1a. Procedural Show & Scenario Generator
+				import_jsx_runtime.jsxs("div", {
+					"data-testid": "show-procedural-panel",
+					className: "sf-show-proc-card flex flex-col gap-2.5",
+					children: [
+						import_jsx_runtime.jsxs("div", {
+							className: "flex flex-wrap items-center justify-between gap-2",
+							children: [
+								import_jsx_runtime.jsxs("div", {
+									className: "flex flex-wrap items-center gap-2",
+									children: [
+										renderSfIcon("sparkles", "w-4 h-4 text-[#A78BFA]"),
+										import_jsx_runtime.jsx("h3", {
+											className: "text-xs font-bold uppercase tracking-wider text-[#E8EDF5] m-0",
+											children: "Procedural Show & Scenario Generator"
+										}),
+										import_jsx_runtime.jsx("span", {
+											className: (hasProcGen && hasProcRoll) ? "sf-show-pill sf-show-pill-purple" : "sf-show-pill sf-show-pill-amber",
+											children: (hasProcGen && hasProcRoll) ? "V2.9 SEEDED" : "GEN OFFLINE"
+										}),
+										tpl && tpl.procedural === true && import_jsx_runtime.jsx("span", {
+											className: "sf-show-pill sf-show-pill-purple sf-show-mono",
+											children: "Active: " + (tpl.archetype || "custom") + (tpl.difficulty ? (" · " + tpl.difficulty.toUpperCase()) : "") + (tpl.seed != null && String(tpl.seed) !== "" ? (" · #" + tpl.seed) : "")
+										})
+									]
+								}),
+								import_jsx_runtime.jsx("span", {
+									className: "text-[10.5px] sf-show-mono text-[#C4B5FD]",
+									children: hasProcSeed ? "Deterministic seeded patch, cues & live faults" : "Awaiting SF.procedural module"
+								})
+							]
+						}),
+						import_jsx_runtime.jsxs("div", {
+							className: "flex flex-wrap items-center gap-2",
+							children: [
+								import_jsx_runtime.jsx("select", {
+									"data-testid": "proc-archetype-select",
+									"aria-label": "Procedural Show Archetype",
+									className: "sf-show-select",
+									style: { minWidth: "175px" },
+									value: procArchetype,
+									onChange: function (e) { setProcArchetype(e.target.value); },
+									children: [
+										import_jsx_runtime.jsx("option", { value: "random", children: "Random Archetype" }, "random"),
+										import_jsx_runtime.jsx("option", { value: "corporate_summit", children: "Corporate Summit" }, "corporate_summit"),
+										import_jsx_runtime.jsx("option", { value: "club_band_night", children: "Club Band Night" }, "club_band_night"),
+										import_jsx_runtime.jsx("option", { value: "festival_showcase", children: "Festival Showcase" }, "festival_showcase"),
+										import_jsx_runtime.jsx("option", { value: "worship_broadcast", children: "Worship & Broadcast" }, "worship_broadcast"),
+										import_jsx_runtime.jsx("option", { value: "acoustic_theater", children: "Acoustic Theater" }, "acoustic_theater")
+									]
+								}),
+								import_jsx_runtime.jsx("select", {
+									"data-testid": "proc-difficulty-select",
+									"aria-label": "Procedural Difficulty",
+									className: "sf-show-select",
+									style: { minWidth: "105px" },
+									value: procDifficulty,
+									onChange: function (e) { setProcDifficulty(e.target.value); },
+									children: [
+										import_jsx_runtime.jsx("option", { value: "rookie", children: "Rookie" }, "rookie"),
+										import_jsx_runtime.jsx("option", { value: "pro", children: "Pro" }, "pro"),
+										import_jsx_runtime.jsx("option", { value: "chaos", children: "Chaos" }, "chaos")
+									]
+								}),
+								import_jsx_runtime.jsxs("div", {
+									className: "flex items-center gap-1.5",
+									children: [
+										import_jsx_runtime.jsx("input", {
+											type: "text",
+											"data-testid": "proc-seed-input",
+											"aria-label": "Procedural Seed",
+											className: "sf-show-input sf-show-mono w-28",
+											placeholder: "Auto seed",
+											value: procSeed,
+											onChange: function (e) { setProcSeed(e.target.value); }
+										}),
+										import_jsx_runtime.jsxs("button", {
+											type: "button",
+											"data-testid": "proc-seed-random",
+											onClick: handleRandomizeSeed,
+											className: "sf-show-btn",
+											title: "Generate a random 6-digit seed",
+											children: [
+												renderLucide("RefreshCw", "w-3.5 h-3.5"),
+												"Randomize"
+											]
+										})
+									]
+								}),
+								import_jsx_runtime.jsxs("button", {
+									type: "button",
+									"data-testid": "proc-generate-show",
+									onClick: handleGenerateProceduralShow,
+									className: "sf-show-btn sf-show-btn-proc",
+									children: [
+										renderSfIcon("sparkles", "w-3.5 h-3.5"),
+										"Generate & Load Procedural Show"
+									]
+								}),
+								import_jsx_runtime.jsxs("button", {
+									type: "button",
+									"data-testid": "proc-roll-scenario",
+									onClick: handleRollProceduralScenario,
+									className: "sf-show-btn sf-show-btn-warn",
+									children: [
+										renderLucide("Radio", "w-3.5 h-3.5"),
+										"Roll Procedural Scenario"
+									]
+								})
+							]
+						}),
+						procNotice && import_jsx_runtime.jsx("div", {
+							"data-testid": "proc-status-notice",
+							className: "sf-show-proc-notice sf-show-mono" + (procNotice.ok ? "" : " is-err"),
+							children: procNotice.text
 						})
 					]
 				}),
@@ -1344,14 +1588,32 @@ var SF = globalThis.SF = globalThis.SF || {};
 						scenarioState.active.length > 0 && import_jsx_runtime.jsx("div", {
 							className: "flex flex-col gap-1.5",
 							children: scenarioState.active.map(function (actSc) {
+								var scDef = (actSc && actSc.id && scenariosMap[actSc.id]) || {};
+								var isProcSc = Boolean((actSc && actSc.procedural) || scDef.procedural);
+								var scTitle = (actSc && actSc.title) || scDef.title || (actSc && actSc.id) || "Active Scenario";
+								var scDesc = (actSc && actSc.description) || scDef.description || "";
+								var scCat = (actSc && actSc.category) || scDef.category || "";
 								return import_jsx_runtime.jsxs("div", {
 									className: "sf-show-inset flex flex-wrap items-center justify-between gap-2 text-xs",
 									children: [
 										import_jsx_runtime.jsxs("div", {
 											className: "flex flex-col gap-0.5",
 											children: [
-												import_jsx_runtime.jsx("strong", { className: "text-[#FCA5A5]", children: actSc.title }),
-												import_jsx_runtime.jsx("span", { className: "text-[#CBD5E1]", children: actSc.description })
+												import_jsx_runtime.jsxs("div", {
+													className: "flex flex-wrap items-center gap-1.5",
+													children: [
+														isProcSc && import_jsx_runtime.jsx("span", {
+															className: "sf-show-pill sf-show-pill-purple sf-show-mono",
+															children: "PROC"
+														}),
+														import_jsx_runtime.jsx("strong", { className: "text-[#FCA5A5]", children: scTitle }),
+														scCat && import_jsx_runtime.jsx("span", {
+															className: "sf-show-pill sf-show-mono",
+															children: scCat
+														})
+													]
+												}),
+												scDesc && import_jsx_runtime.jsx("span", { className: "text-[#CBD5E1]", children: scDesc })
 											]
 										}),
 										import_jsx_runtime.jsx("span", { className: "sf-show-pill sf-show-pill-red sf-show-mono", children: "ACTIVE" })

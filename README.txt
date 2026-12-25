@@ -1,4 +1,4 @@
-SonicForge Qu Studio v2.8 — Standalone Local Desktop Application
+SonicForge Qu Studio v2.9 — Standalone Local Desktop Application
 ================================================================
 
 Everything you need to run SonicForge Qu Studio offline on your computer and
@@ -51,6 +51,44 @@ The Allen & Heath Qu-16/24/32/Pac/SB accepts ONLY ONE TCP MIDI connection at a
 time on port 51325. Close Qu-Pad, Mixing Station, or A&H MIDI Control before
 connecting. If SonicForge reports "contention" (closed in <0.75s with 0 MIDI
 bytes), another app is holding the mixer's TCP port.
+
+What's New in SonicForge Qu Studio v2.9
+---------------------------------------
+1. Procedural Show Generator (`SF.procedural` / `SF.show`)
+   - Generates reproducible, validated 5-phase live production shows
+     (`placement`, `soundcheck`, `doors`, `show`, `outro`) using a
+     deterministic seeded PRNG (FNV-1a/xmur3 + `mulberry32`).
+   - Supports 5 event archetypes (`corporate_summit`, `club_band_night`,
+     `festival_showcase`, `worship_broadcast`, `acoustic_theater`) and 3
+     difficulty tiers (`rookie`, `pro`, `chaos`) controlling channel count,
+     scenario density, soundcheck timer, and grading targets.
+   - Optional `useCurrentRig` mode adapts generated shows to the live 3D
+     rig via `inspectRigAndSources`, and stored procedural templates
+     (`proc_*`) are automatically capped at the 8 most recent entries.
+
+2. Procedural Scenario Generator (8 Parameterized Fault Types)
+   - Injects deterministic or randomized live faults registered directly into
+     `SF.show.SCENARIOS` with `procedural: true`:
+       • `proc_feedback_ring`      (hot monitor send + resonant PEQ ring)
+       • `proc_preamp_overload`    (excessive headamp gain staging)
+       • `proc_mud_or_harsh_eq`    (low-mid mud / missing HPF or harsh high-mid)
+       • `proc_delay_drift`        (disabled or misaligned `MTX1` delay time)
+       • `proc_hot_mic_leak`       (unmuted non-lead vocal/lav/podium mic)
+       • `proc_phantom_missing`    (disabled +48V on condenser/lav/podium)
+       • `proc_monitor_post_fader` (monitor send flipped to POST-fader)
+       • `proc_lr_unassigned`      (lead channel unassigned from Main LR)
+   - Persists serializable specs inside `template.proceduralScenarios`,
+     supports `hydrateTemplateScenarios(tpl)` (with auto-hydration on init),
+     and bounds the procedural registry to `<= 40` entries.
+
+3. Show Tab & 3D Venue HUD Controls
+   - Adds the **Procedural Show & Scenario Generator** panel
+     (`show-procedural-panel`) in the Show tab with archetype, difficulty,
+     seed, Randomize, Generate & Load, Roll Procedural Scenario, and live
+     `PROCEDURAL` / `Seed #...` badges.
+   - Adds a compact **Roll Fault** button (`venue-roll-procedural-scenario`)
+     and `PROC`-tagged alert rendering (`venue-scenario-alert`) in the 3D
+     Venue HUD so engineers can trigger faults during live 3D simulation.
 
 What's New in SonicForge Qu Studio v2.8
 ---------------------------------------

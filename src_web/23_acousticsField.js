@@ -384,6 +384,172 @@ SF.acoustics = SF.acoustics || {};
 		return energy > 0 ? 10 * Math.log10(energy) : -Infinity;
 	}
 
+	var FEEDBACK_K_CAL_DB = -2.5;
+
+	function getMicDirectivityQ(micSpec) {
+		var spec = typeof micSpec === "string" ? A.getMic(micSpec) : micSpec;
+		var pat = String((spec && spec.pattern) || "cardioid").toLowerCase();
+		switch (pat) {
+			case "omni": return 1.0;
+			case "cardioid": return 3.0;
+			case "supercardioid": return 3.7;
+			case "hypercardioid": return 4.0;
+			case "figure8":
+			case "figure-8":
+			case "bidirectional":
+				return 3.0;
+			default: return 3.0;
+		}
+	}
+
+	function resolveMicSensitivityMvPa(micSpec) {
+		var spec = typeof micSpec === "string" ? A.getMic(micSpec) : micSpec;
+		var mv = spec && typeof spec.sensitivityMvPa === "number" && Number.isFinite(spec.sensitivityMvPa) && spec.sensitivityMvPa > 0
+			? spec.sensitivityMvPa
+			: 1.85;
+		return mv;
+	}
+
+	function computeMicSensitivityOffsetDb(micSpec) {
+		var mv = resolveMicSensitivityMvPa(micSpec);
+		return clamp(20 * Math.log10(mv / 1.85) * 0.35, -5.0, 8.0);
+	}
+
+	function computeMicSensitivityDbvPa(micSpec) {
+		var mv = resolveMicSensitivityMvPa(micSpec);
+		return Number((20 * Math.log10(mv / 1000)).toFixed(1));
+	}
+
+	function computeStripPreampLoopDb(strip, micSpec) {
+		var gainDb = (strip && typeof strip.gain === "number" && Number.isFinite(strip.gain)) ? strip.gain : 28;
+		var padDb = (strip && strip.pad) ? 20 : 0;
+		return (gainDb - 28) - padDb + computeMicSensitivityOffsetDb(micSpec);
+	}
+
+	function estimateSpkDirectivityQ(spkSpec) {
+		var dir = spkSpec && spkSpec.directivity;
+		if (dir && Array.isArray(dir.horizDeg) && Array.isArray(dir.vertDeg) && dir.horizDeg.length > 0 && dir.vertDeg.length > 0) {
+			var midIdx = Math.min(dir.horizDeg.length - 1, Math.floor(dir.horizDeg.length * 0.5));
+			var hDeg = Math.max(10, dir.horizDeg[midIdx] || 90);
+			var vDeg = Math.max(10, dir.vertDeg[midIdx] || 60);
+			return clamp((41253 / (hDeg * vDeg)) * 0.78, 2.0, 16.0);
+		}
+		return 2.0;
+	}
+
+	function getEffectiveWallAlpha(room, surfaceName, hz) {
+		var matId = room.surfaces[surfaceName];
+		var mat = A.getMaterial(matId);
+		var alpha = A.interpBandMap(mat.alpha, hz);
+		if (surfaceName === "floor" && room.audiencePct > 0 && matId !== "audience_seated" && matId !== "audience_standing") {
+			var audMat = A.getMaterial(room.audienceType === "seated" ? "audience_seated" : "audience_standing");
+			var audAlpha = A.interpBandMap(audMat.alpha, hz);
+			var audFrac = 0.68 * (room.audiencePct / 100);
+			alpha = alpha * (1 - audFrac) + audAlpha * audFrac;
+		}
+		return clamp(alpha, 0.005, 0.998);
+	}
+
+	function computeFirstOrderWallReflections(spk, mic, roomInfo, freqsHz, airByFreq, spkAxis) {
+		var n = freqsHz.length;
+		var energyByFreq = new Float32Array(n);
+		if (!roomInfo || roomInfo.isOutdoor) {
+			return { energyByFreq: energyByFreq, dominantWall: null, meanDelayMs: 0 };
+		}
+		var room = roomInfo.room;
+		var w = room.w;
+		var h = room.h;
+		var l = room.l;
+		var c = roomInfo.speedOfSound || 343.4;
+		var dDirect = Math.max(0.35, dist3(spk.pos, mic.pos));
+		// Room bounds: x in [-w/2, +w/2], y in [0, h], z in [-l/2, +l/2]
+		var images = [
+			{ key: "left", pos: { x: -w - spk.pos.x, y: spk.pos.y, z: spk.pos.z } },
+			{ key: "right", pos: { x: w - spk.pos.x, y: spk.pos.y, z: spk.pos.z } },
+			{ key: "floor", pos: { x: spk.pos.x, y: -spk.pos.y, z: spk.pos.z } },
+			{ key: "ceiling", pos: { x: spk.pos.x, y: 2 * h - spk.pos.y, z: spk.pos.z } },
+			{ key: "front", pos: { x: spk.pos.x, y: spk.pos.y, z: -l - spk.pos.z } },
+			{ key: "back", pos: { x: spk.pos.x, y: spk.pos.y, z: l - spk.pos.z } }
+		];
+
+		var dominantWall = null;
+		var maxWallPower = 0;
+		var totalPower = 0;
+		var weightedDelayMs = 0;
+
+		for (var i = 0; i < images.length; i++) {
+			var surfKey = images[i].key;
+			if (room.surfaces && room.surfaces[surfKey] === "open_air") continue;
+			var imgPos = images[i].pos;
+			var dk = Math.max(0.5, dist3(imgPos, mic.pos));
+			// Reflected wave arrives from imgPos at mic (upstage wall bounce hits front 0 deg of vocal mic)
+			var micIncDeg = computeAngleDegBetween(mic.pos, mic.aim, imgPos);
+			var spkAng = A.vectorToAzElDeg(imgPos.x - spk.pos.x, imgPos.y - spk.pos.y, imgPos.z - spk.pos.z, spk.aim);
+			var spkOff = A.speakerOffAxisDb(spk.speakerId, { azimuthDeg: spkAng.azDeg, elevationDeg: spkAng.elDeg, freqsHz: freqsHz });
+			var micResp = A.micResponseDb(mic.micId, { angleDeg: micIncDeg, distanceM: dk, freqsHz: freqsHz });
+			var inv4PiD2 = 1 / (4 * Math.PI * dk * dk);
+			var dtSec = Math.max(0.001, (dk - dDirect) / c);
+			var delayMs = (dk / c) * 1000;
+			var wallPower = 0;
+
+			for (var bi = 0; bi < n; bi++) {
+				var hz = freqsHz[bi];
+				var alpha = getEffectiveWallAlpha(room, surfKey, hz);
+				var refl = clamp(1 - alpha, 0.02, 0.99);
+				var airLoss = (airByFreq && airByFreq[bi] ? airByFreq[bi] : 0) * dk;
+				var combPow = 1.0 + 0.35 * Math.cos(2 * Math.PI * hz * dtSec);
+				var p = refl * Math.pow(10, (spkOff[bi] + micResp[bi] - airLoss) / 10) * inv4PiD2 * combPow;
+				energyByFreq[bi] += p;
+				wallPower += p;
+			}
+
+			if (wallPower > maxWallPower) {
+				maxWallPower = wallPower;
+				dominantWall = surfKey;
+			}
+			totalPower += wallPower;
+			weightedDelayMs += wallPower * delayMs;
+		}
+
+		// Retain spkAxis parameter compatibility without double-applying on-axis FR outside roomCouplingDb.
+		void spkAxis;
+		return {
+			energyByFreq: energyByFreq,
+			dominantWall: dominantWall,
+			meanDelayMs: totalPower > 0 ? Number((weightedDelayMs / totalPower).toFixed(2)) : 0
+		};
+	}
+
+	function computeRoomModalBoostDb(roomInfo, hz) {
+		if (!roomInfo || roomInfo.isOutdoor || !Array.isArray(roomInfo.modes) || roomInfo.modes.length === 0 || !(hz > 0)) {
+			return 0;
+		}
+		var alphaBarMid = 0.3;
+		if (roomInfo.roomConstant && roomInfo.surfaceArea > 0) {
+			var rc500 = roomInfo.roomConstant[500] != null ? roomInfo.roomConstant[500] : 100;
+			var rc1000 = roomInfo.roomConstant[1000] != null ? roomInfo.roomConstant[1000] : rc500;
+			var rcMid = (rc500 + rc1000) * 0.5;
+			alphaBarMid = rcMid / Math.max(1, roomInfo.surfaceArea + rcMid);
+		} else if (roomInfo.rt60Mid > 0 && roomInfo.volume > 0 && roomInfo.surfaceArea > 0) {
+			alphaBarMid = (0.161 * roomInfo.volume) / Math.max(1, roomInfo.surfaceArea * roomInfo.rt60Mid);
+		}
+		var liveFactor = clamp(1 - alphaBarMid, 0.1, 0.95);
+		var sigmaOct = 0.08;
+		var denom = 2 * sigmaOct * sigmaOct;
+		var sum = 0;
+
+		for (var i = 0; i < roomInfo.modes.length; i++) {
+			var mode = roomInfo.modes[i];
+			if (!mode || !(mode.hz > 0)) continue;
+			var octDist = Math.log2(hz / mode.hz);
+			if (Math.abs(octDist) > 0.4) continue;
+			var wType = mode.type === "axial" ? 1.0 : mode.type === "tangential" ? 0.55 : 0.25;
+			sum += wType * 1.8 * liveFactor * Math.exp(-(octDist * octDist) / denom);
+		}
+
+		return clamp(sum, 0, 4.5 * liveFactor);
+	}
+
 	function computeFeedbackMatrix(scene, strips, busMasters, ringDrillActive, opts) {
 		var o = opts && typeof opts === "object" ? opts : {};
 		var sc = scene && scene.speakers ? scene : createDefaultAcousticScene(scene && scene.room ? scene.room : "club", strips);
@@ -399,9 +565,11 @@ SF.acoustics = SF.acoustics || {};
 
 		var airByFreq = new Float32Array(geqFreqs.length);
 		var rcByFreq = new Float32Array(geqFreqs.length);
+		var modalByFreq = new Float32Array(geqFreqs.length);
 		for (var fi = 0; fi < geqFreqs.length; fi++) {
 			airByFreq[fi] = A.airAbsDbPerM(geqFreqs[fi], roomInfo.room.tempC, roomInfo.room.humidityPct);
 			rcByFreq[fi] = roomInfo.isOutdoor ? 1e9 : A.interpBandMap(roomInfo.roomConstant, geqFreqs[fi]);
+			modalByFreq[fi] = computeRoomModalBoostDb(roomInfo, geqFreqs[fi]);
 		}
 
 		// Precompute speaker on-axis FR arrays
@@ -411,14 +579,62 @@ SF.acoustics = SF.acoustics || {};
 			if (!spkAxisCache[sid]) spkAxisCache[sid] = A.speakerAxisResponse(sid, geqFreqs);
 		}
 
+		var micCount = Math.min(24, sc.mics.length);
+		var hasStrips = Array.isArray(strips) && strips.length > 0;
+
+		// Count active open microphones per bus (gain-weighted effective NOM matches Yamaha/Don Davis:
+		// equal-gain mics yield exact 1, 2, 4 -> +0, +3.0, +6.0 dB; -24 dB idle mics add negligible penalty).
+		var nomByBus = {};
+		var maxNom = 1;
+		for (var ns = 0; ns < sc.speakers.length; ns++) {
+			var nbk = sc.speakers[ns].bus || "LR";
+			if (Object.prototype.hasOwnProperty.call(nomByBus, nbk)) continue;
+			if (!isPatchOutputActive(nbk)) { nomByBus[nbk] = 0; continue; }
+			var nbm = bmMap[nbk];
+			if (nbm && (nbm.mute || (typeof nbm.fader === "number" && nbm.fader <= -58))) {
+				nomByBus[nbk] = 0;
+				continue;
+			}
+			var micEffGains = [];
+			var maxMicGain = -Infinity;
+			for (var nm = 0; nm < micCount; nm++) {
+				var nMic = sc.mics[nm];
+				var nStripId = nMic.stripId != null ? nMic.stripId : nm;
+				if (!isPatchInputActive(nStripId)) continue;
+				var nStrip = hasStrips ? strips[nStripId] : null;
+				if (nStrip && nStrip.mute) continue;
+				var nSendDb = computeEffectiveBusSendDb(nStrip, nbk);
+				if (!Number.isFinite(nSendDb) || nSendDb <= -58) continue;
+				var nEffGain = nSendDb + computeStripPreampLoopDb(nStrip, A.getMic(nMic.micId));
+				micEffGains.push(nEffGain);
+				if (nEffGain > maxMicGain) maxMicGain = nEffGain;
+			}
+			if (micEffGains.length === 0) {
+				nomByBus[nbk] = 0;
+			} else {
+				var nomSum = 0;
+				for (var ng = 0; ng < micEffGains.length; ng++) {
+					nomSum += Math.pow(10, (micEffGains[ng] - maxMicGain) / 10);
+				}
+				nomByBus[nbk] = Math.max(1, nomSum);
+				if (nomByBus[nbk] > maxNom) maxNom = nomByBus[nbk];
+			}
+		}
+
 		var entries = [];
 		var worstLoopDb = -96;
 		var worstFeedbackHz = feedbackHz;
 		var worstMicStripId = 3;
 		var worstSpeakerId = sc.speakers[4] ? sc.speakers[4].id : (sc.speakers[0] ? sc.speakers[0].id : "M1-Wedge1");
-
-		var micCount = Math.min(24, sc.mics.length);
-		var hasStrips = Array.isArray(strips) && strips.length > 0;
+		var worstBus = null;
+		var worstWallSharePct = 0;
+		var perStripWorstLoopDb = new Array(Math.max(24, micCount));
+		var perStripWallSharePct = new Array(Math.max(24, micCount));
+		for (var pi = 0; pi < perStripWorstLoopDb.length; pi++) {
+			perStripWorstLoopDb[pi] = -96;
+			perStripWallSharePct[pi] = 0;
+		}
+		var mfpDelayMs = roomInfo.isOutdoor ? 0 : (((4 * roomInfo.volume) / Math.max(1, roomInfo.surfaceArea)) / c) * 1000;
 
 		for (var sIdx = 0; sIdx < sc.speakers.length; sIdx++) {
 			var spk = sc.speakers[sIdx];
@@ -430,7 +646,11 @@ SF.acoustics = SF.acoustics || {};
 			var busGeq = resolveGeqCutsForBus(busKey, bmMap, legacyGeqCuts, m1GeqCuts);
 			var spkSpec = A.getSpeaker(spk.speakerId);
 			var spkAxis = spkAxisCache[spk.speakerId];
+			var spkQ = estimateSpkDirectivityQ(spkSpec);
 			var spkRefGainDb = (spkSpec.sensitivityDb1W1m - 98) + (spk.gainDb || 0) + 10 * Math.log10(Math.max(5, spk.powerW || 25) / 25);
+			var busNom = Math.max(1, nomByBus[busKey] || 1);
+			var busNomInt = Math.max(1, Math.round(busNom));
+			var nomPenaltyDb = 10 * Math.log10(busNom);
 
 			for (var mIdx = 0; mIdx < micCount; mIdx++) {
 				var mic = sc.mics[mIdx];
@@ -444,26 +664,37 @@ SF.acoustics = SF.acoustics || {};
 				var sendDb = computeEffectiveBusSendDb(strip, busKey);
 				if (!Number.isFinite(sendDb) || sendDb <= -58) continue;
 
+				var micSpec = A.getMic(mic.micId);
+				var micQ = getMicDirectivityQ(micSpec);
+				var preampLoopDb = computeStripPreampLoopDb(strip, micSpec);
 				var d = Math.max(0.35, dist3(spk.pos, mic.pos));
-				var distLossDb = 20 * Math.log10(d);
+				var inv4PiD2 = 1 / (4 * Math.PI * d * d);
 				var spkAng = A.vectorToAzElDeg(mic.pos.x - spk.pos.x, mic.pos.y - spk.pos.y, mic.pos.z - spk.pos.z, spk.aim);
 				var spkOff = A.speakerOffAxisDb(spk.speakerId, { azimuthDeg: spkAng.azDeg, elevationDeg: spkAng.elDeg, freqsHz: geqFreqs });
 				var micIncDeg = computeAngleDegBetween(mic.pos, mic.aim, spk.pos);
 				var micResp = A.micResponseDb(mic.micId, { angleDeg: micIncDeg, distanceM: d, freqsHz: geqFreqs });
+				var reflRes = computeFirstOrderWallReflections(spk, mic, roomInfo, geqFreqs, airByFreq, spkAxis);
 
 				var delayMs = Number(((d / c) * 1000).toFixed(2));
-				// Calibrated electro-acoustic loop constant: typical stage vocal mic w/ wedge at 180° null
-				// at -10 dB send & 0 dB master sits around +6 to +12 dB GBF safety margin until pushed/drilled.
-				var loopBaseDb = sendDb + (bm.fader || 0) + spkRefGainDb + 2.5;
+				// Calibrated electro-acoustic loop constant: nominal club rig (gain=28, fader=0, M1=-10)
+				// sits around +8.6 dB GBF; pushing preamp +16..+24 dB or ring drill crosses 0 dB GBF.
+				var loopBaseDb = preampLoopDb + sendDb + (bm.fader || 0) + spkRefGainDb + nomPenaltyDb + FEEDBACK_K_CAL_DB;
 				var bandGainsDb = new Array(geqFreqs.length);
 				var pairPeakDb = -96;
 				var pairPeakHz = feedbackHz;
+				var peakDir = 0;
+				var peakRefl = 0;
+				var peakRev = 0;
 
 				for (var bi = 0; bi < geqFreqs.length; bi++) {
 					var hz = geqFreqs[bi];
 					var airLoss = airByFreq[bi] * d;
 					var rc = rcByFreq[bi];
-					var revBoostDb = roomInfo.isOutdoor ? 0 : 10 * Math.log10(1 + (4 * Math.PI * d * d) / Math.max(1, rc));
+					var eDir = Math.pow(10, (spkOff[bi] + micResp[bi] - airLoss) / 10) * inv4PiD2;
+					var eRefl = reflRes.energyByFreq[bi];
+					var micFrLin = Math.pow(10, A.interpPointsDb(micSpec.fr, hz) / 10);
+					var eRev = roomInfo.isOutdoor ? 0 : (4 / Math.max(1, rc)) * (1 / spkQ) * (1 / micQ) * micFrLin;
+					var roomCouplingDb = 10 * Math.log10(Math.max(1e-12, 4 * Math.PI * (eDir + eRefl + eRev))) + spkAxis[bi] + modalByFreq[bi];
 					var eqDb = stripEqDbAt(strip, hz);
 					var geqDb = lookupGeqDb(busGeq, hz);
 					// Physical resonant room/wedge mode emphasized during the ring-out drill around feedbackHz
@@ -472,12 +703,34 @@ SF.acoustics = SF.acoustics || {};
 						var octDist = Math.log2(hz / feedbackHz);
 						drillModeDb = 5.5 + 11.5 * Math.exp(-octDist * octDist * 38.0);
 					}
-					var gDb = loopBaseDb - distLossDb - airLoss + spkAxis[bi] + spkOff[bi] + micResp[bi] + revBoostDb + eqDb + geqDb + drillModeDb;
+					var gDb = loopBaseDb + roomCouplingDb + eqDb + geqDb + drillModeDb;
 					bandGainsDb[bi] = Number(gDb.toFixed(2));
 					if (gDb > pairPeakDb) {
 						pairPeakDb = gDb;
 						pairPeakHz = hz;
+						peakDir = eDir;
+						peakRefl = eRefl;
+						peakRev = eRev;
 					}
+				}
+
+				var pTot = Math.max(1e-12, peakDir + peakRefl + peakRev);
+				var wallSharePct = roomInfo.isOutdoor
+					? 0
+					: Number(clamp(((peakRefl + peakRev) / pTot) * 100, 0, 100).toFixed(1));
+				var dominantPath = peakDir >= peakRefl && peakDir >= peakRev
+					? "direct"
+					: peakRefl >= peakRev
+						? "wall_reflection"
+						: "reverb_field";
+				var reflDelayMs = reflRes.meanDelayMs > 0 ? reflRes.meanDelayMs : delayMs;
+				var roundTripDelayMs = roomInfo.isOutdoor
+					? delayMs
+					: Number(((peakDir * delayMs + peakRefl * reflDelayMs + peakRev * Math.max(delayMs, mfpDelayMs)) / pTot).toFixed(2));
+
+				if (pairPeakDb > perStripWorstLoopDb[stripId]) {
+					perStripWorstLoopDb[stripId] = Number(pairPeakDb.toFixed(2));
+					perStripWallSharePct[stripId] = wallSharePct;
 				}
 
 				if (pairPeakDb > -36) {
@@ -490,8 +743,14 @@ SF.acoustics = SF.acoustics || {};
 						stripId: stripId,
 						distanceM: Number(d.toFixed(2)),
 						delayMs: delayMs,
+						roundTripDelayMs: roundTripDelayMs,
 						peakGainDb: Number(pairPeakDb.toFixed(2)),
 						peakHz: pairPeakHz,
+						dominantPath: dominantPath,
+						dominantWall: reflRes.dominantWall,
+						wallReflectionSharePct: wallSharePct,
+						preampLoopDb: Number(preampLoopDb.toFixed(2)),
+						nom: busNomInt,
 						bandGainsDb: bandGainsDb
 					});
 				}
@@ -500,20 +759,44 @@ SF.acoustics = SF.acoustics || {};
 					worstFeedbackHz = pairPeakHz;
 					worstMicStripId = stripId;
 					worstSpeakerId = spk.id;
+					worstBus = busKey;
+					worstWallSharePct = wallSharePct;
 				}
 			}
 		}
 
 		entries.sort(function (a, b) { return b.peakGainDb - a.peakGainDb; });
+		var topModes = entries.slice(0, 3).map(function (e) {
+			return {
+				speakerId: e.speakerId,
+				bus: e.bus,
+				micId: e.micId,
+				stripId: e.stripId,
+				peakHz: e.peakHz,
+				peakGainDb: e.peakGainDb,
+				loopGain: Number(clamp(Math.pow(10, e.peakGainDb / 20), 0.01, 2.0).toFixed(3)),
+				dominantPath: e.dominantPath,
+				dominantWall: e.dominantWall,
+				wallReflectionSharePct: e.wallReflectionSharePct,
+				roundTripDelayMs: e.roundTripDelayMs
+			};
+		});
+		var worstNom = Math.max(1, Math.round(worstBus && nomByBus[worstBus] ? nomByBus[worstBus] : maxNom));
+
 		return {
 			freqsHz: geqFreqs.slice(),
 			entries: entries.slice(0, 48),
+			topModes: topModes,
 			worstLoopDb: Number(worstLoopDb.toFixed(2)),
 			worstLoopGain: Number(clamp(Math.pow(10, worstLoopDb / 20), 0.01, 2.0).toFixed(3)),
 			gbfDb: Number(clamp(-worstLoopDb, -18, 48).toFixed(1)),
 			worstFeedbackHz: worstFeedbackHz,
 			worstMicStripId: worstMicStripId,
-			worstSpeakerId: worstSpeakerId
+			worstSpeakerId: worstSpeakerId,
+			nom: worstNom,
+			wallReflectionSharePct: worstWallSharePct,
+			perStripWorstLoopDb: perStripWorstLoopDb,
+			perStripWallSharePct: perStripWallSharePct
 		};
 	}
 
@@ -710,7 +993,8 @@ SF.acoustics = SF.acoustics || {};
 
 		var perMic = scene.mics.map(function (m, idx) {
 			var micSpec = A.getMic(m.micId);
-			var s = strips[m.stripId != null ? m.stripId : idx];
+			var sId = m.stripId != null ? m.stripId : idx;
+			var s = strips[sId];
 			var proxArr = A.micResponseDb(m.micId, { angleDeg: 0, distanceM: m.sourceDistM || 0.15, freqsHz: [80, 1000] });
 			var refArr = A.micResponseDb(m.micId, { angleDeg: 0, distanceM: 0.5, freqsHz: [80, 1000] });
 			var proxBoost80Db = Number((proxArr[0] - refArr[0]).toFixed(1));
@@ -718,17 +1002,42 @@ SF.acoustics = SF.acoustics || {};
 			for (var src = 0; src < 24; src++) {
 				if (src !== idx && bleed.db[src][idx] > maxBleedInto) maxBleedInto = bleed.db[src][idx];
 			}
+			var stripLoopDb = (fb.perStripWorstLoopDb && fb.perStripWorstLoopDb[sId] != null) ? fb.perStripWorstLoopDb[sId] : -96;
+			var micGbfDb = stripLoopDb > -90 ? Number(clamp(-stripLoopDb, -18, 48).toFixed(1)) : 48;
+			var micWallShare = (stripLoopDb > -90 && fb.perStripWallSharePct && fb.perStripWallSharePct[sId] != null)
+				? fb.perStripWallSharePct[sId]
+				: 0;
 			return {
-				stripId: m.stripId != null ? m.stripId : idx,
+				stripId: sId,
 				micId: m.micId,
 				pattern: micSpec.pattern,
 				name: (s && s.name) || micSpec.name,
 				proximityBoost80HzDb: proxBoost80Db,
 				maxBleedInDb: Number(maxBleedInto.toFixed(1)),
 				selfNoiseDbA: micSpec.selfNoiseDbA,
-				maxSplDb: micSpec.maxSplDb
+				maxSplDb: micSpec.maxSplDb,
+				gbfDb: micGbfDb,
+				sensitivityDbvPa: computeMicSensitivityDbvPa(micSpec),
+				directivityQ: getMicDirectivityQ(micSpec),
+				wallReflectionSharePct: micWallShare
 			};
 		});
+
+		// Yamaha Sound Reinforcement Handbook / Don Davis PAG & NAG diagnostics
+		var worstMic = scene.mics.find(function (m) { return m.stripId === fb.worstMicStripId; }) || scene.mics[3] || scene.mics[0];
+		var worstSpk = scene.speakers.find(function (sp) { return sp.id === fb.worstSpeakerId; }) || scene.speakers[4] || scene.speakers[0];
+		var fohPos = (scene.listeners && scene.listeners.foh) || { x: 0, y: 1.65, z: Math.max(1, scene.room.l * 0.25) };
+		var d0 = Math.max(0.03, (worstMic && worstMic.sourceDistM) || 0.15);
+		var d1 = (worstSpk && worstMic) ? Math.max(0.25, dist3(worstSpk.pos, worstMic.pos)) : 1.8;
+		var d2 = worstSpk ? Math.max(0.5, dist3(worstSpk.pos, fohPos)) : 8.0;
+		var worstSrcPos = worstMic ? getSourcePosFromMic(worstMic, strips[worstMic.stripId]) : { x: 0, y: 1.6, z: -4.0 };
+		var ds = Math.max(0.5, dist3(worstSrcPos, fohPos));
+		var eadM = 1.2;
+		var nom = Math.max(1, fb.nom || 1);
+		var fsm = 6;
+		var pagDb = Number((20 * Math.log10((d1 * ds) / Math.max(1e-4, d0 * d2)) - 10 * Math.log10(nom) - fsm).toFixed(1));
+		var nagDb = Number((20 * Math.log10(ds / eadM)).toFixed(1));
+		var pagMinusNagDb = Number((pagDb - nagDb).toFixed(1));
 
 		var loopGain = Number(clamp(fb.worstLoopGain, 0.02, 1.45).toFixed(3));
 		var gbfDb = fb.gbfDb;
@@ -766,6 +1075,13 @@ SF.acoustics = SF.acoustics || {};
 			worstFeedbackHz: fb.worstFeedbackHz,
 			worstMicStripId: fb.worstMicStripId,
 			worstSpeakerId: fb.worstSpeakerId,
+			nom: nom,
+			wallReflectionSharePct: fb.wallReflectionSharePct,
+			pagDb: pagDb,
+			nagDb: nagDb,
+			pagMinusNagDb: pagMinusNagDb,
+			eadM: eadM,
+			topModes: fb.topModes,
 			perMic: perMic,
 			perListener: {
 				foh: fohRes,
@@ -781,6 +1097,12 @@ SF.acoustics = SF.acoustics || {};
 
 	A.isSendPre = isSendPre;
 	A.isSendAssigned = isSendAssigned;
+	A.getMicDirectivityQ = getMicDirectivityQ;
+	A.computeMicSensitivityOffsetDb = computeMicSensitivityOffsetDb;
+	A.computeMicSensitivityDbvPa = computeMicSensitivityDbvPa;
+	A.computeStripPreampLoopDb = computeStripPreampLoopDb;
+	A.computeFirstOrderWallReflections = computeFirstOrderWallReflections;
+	A.computeRoomModalBoostDb = computeRoomModalBoostDb;
 	A.computeEffectiveBusSendDb = computeEffectiveBusSendDb;
 	A.computeEffectiveBusDriveDb = computeEffectiveBusDriveDb;
 	A.createDefaultAcousticScene = createDefaultAcousticScene;

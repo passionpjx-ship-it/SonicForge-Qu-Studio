@@ -34,13 +34,62 @@ var SF = globalThis.SF = globalThis.SF || {};
 		".sf-v3d-mic-chip.is-unread{border-color:rgba(245,158,11,0.55);background:rgba(46,33,9,0.75);color:#FDE68A}",
 		".sf-v3d-mic-chip.is-read{border-color:rgba(16,185,129,0.65);background:rgba(13,40,31,0.8);color:#A7F3D0}",
 		".sf-v3d-mic-chip.is-testing{border-color:#38BDF8;box-shadow:0 0 0 1px rgba(56,189,248,0.65);color:#FFFFFF}",
-		".sf-v3d-fp-console{position:absolute;left:8px;right:8px;bottom:8px;z-index:20;background:rgba(10,13,19,0.84);backdrop-filter:blur(8px);border:1px solid rgba(56,189,248,0.35);border-radius:7px;padding:6px 8px;display:flex;flex-direction:column;gap:5px;box-shadow:0 8px 24px rgba(0,0,0,0.45)}",
-		".sf-v3d-fp-strips{display:flex;gap:4px;overflow-x:auto;padding-bottom:2px}",
-		".sf-v3d-fp-strip{min-width:44px;flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:3px;padding:4px 3px;border-radius:5px;border:1px solid #242D40;background:rgba(17,22,32,0.86);cursor:pointer;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}",
-		".sf-v3d-fp-strip.is-selected{border-color:#22A7F0;background:rgba(19,38,56,0.92);box-shadow:inset 0 0 0 1px rgba(34,167,240,0.35)}",
-		".sf-v3d-fp-strip.is-scenario{border-color:#EF4444;box-shadow:0 0 0 1px rgba(239,68,68,0.5)}",
+		".sf-v3d-fp-console{position:absolute;left:8px;right:8px;bottom:8px;z-index:20;background:rgba(9,12,18,0.9);backdrop-filter:blur(10px);border:1px solid rgba(56,189,248,0.34);border-radius:8px;padding:5px 7px;display:flex;flex-direction:column;gap:5px;box-shadow:0 10px 28px rgba(0,0,0,0.58)}",
+		".sf-v3d-fp-hdr{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;font-size:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}",
+		".sf-v3d-fp-deck{display:grid;grid-template-columns:minmax(0,1.38fr) minmax(260px,1fr);gap:8px;align-items:stretch;min-height:134px}",
+		".sf-v3d-fp-deck.is-screen-hidden{grid-template-columns:minmax(0,1fr)}",
+		"@media (max-width:780px){.sf-v3d-fp-deck{grid-template-columns:1fr}}",
+		".sf-v3d-fp-bank{display:flex;align-items:stretch;gap:5px;min-width:0;background:rgba(12,16,24,0.82);border:1px solid #1E283A;border-radius:6px;padding:4px 5px}",
+		".sf-v3d-fp-strips{flex:1 1 auto;min-width:0;display:flex;gap:3px;overflow-x:auto;padding-bottom:1px}",
+		".sf-v3d-fp-strip{min-width:44px;flex:1 0 44px;max-width:62px;display:flex;flex-direction:column;align-items:center;gap:2px;padding:3px 2px;border-radius:5px;border:1px solid #242D40;background:linear-gradient(180deg,rgba(20,26,38,0.94),rgba(13,17,25,0.94));cursor:pointer;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;transition:border-color .15s,background .15s,box-shadow .18s}",
+		".sf-v3d-fp-strip.is-selected{border-color:#10B981;background:linear-gradient(180deg,rgba(14,42,35,0.9),rgba(12,24,30,0.95));box-shadow:inset 0 0 0 1px rgba(16,185,129,0.32)}",
+		".sf-v3d-fp-strip.is-scenario{border-color:#EF4444;box-shadow:0 0 0 1px rgba(239,68,68,0.55)}",
+		".sf-v3d-fp-strip.is-hw-moving{border-color:#22D3EE!important;box-shadow:0 0 0 1px rgba(34,211,238,0.9),0 0 11px rgba(34,211,238,0.5)!important}",
+		".sf-v3d-fp-bus-wrap{flex:0 0 80px;width:80px;border-left:1px solid #263247;padding-left:5px;display:flex;flex-direction:column}",
+		".sf-v3d-fp-bus-wrap>.sf-v3d-fp-strip{max-width:none;width:100%;flex:1 1 auto}",
+		".sf-v3d-fp-leds{display:flex;align-items:center;gap:2px;height:7px}",
+		".sf-v3d-fp-led{width:5px;height:5px;border-radius:999px;background:#1A2232;border:1px solid #283449}",
+		".sf-v3d-fp-led.is-clip{background:#EF4444;border-color:#FCA5A5;box-shadow:0 0 5px rgba(239,68,68,0.95)}",
+		".sf-v3d-fp-led.is-fbk{background:#F59E0B;border-color:#FDE68A;box-shadow:0 0 5px rgba(245,158,11,0.9)}",
+		".sf-v3d-fp-sel-btn{width:100%;padding:1px 0;border-radius:3px;font-size:8px;font-weight:800;letter-spacing:.04em;border:1px solid #2A3549;background:#111722;color:#64748B;cursor:pointer;line-height:1.15}",
+		".sf-v3d-fp-sel-btn.is-on{background:#10B981;border-color:#6EE7B7;color:#052016;box-shadow:0 0 6px rgba(16,185,129,0.65)}",
+		".sf-v3d-fp-fader-row{display:flex;align-items:center;justify-content:center;gap:3px;height:76px;width:100%;padding:1px 0}",
+		".sf-v3d-fp-ticks{position:relative;height:76px;width:12px;font-size:6.5px;line-height:1;color:#52617A;text-align:right;user-select:none;pointer-events:none}",
+		".sf-v3d-fp-ticks>span{position:absolute;right:0;transform:translateY(50%)}",
+		".sf-v3d-fp-fader-well{position:relative;width:14px;height:76px;background:linear-gradient(180deg,#06090F,#0C111B);border:1px solid #2B364B;border-radius:3px;cursor:ns-resize;touch-action:none;user-select:none}",
+		".sf-v3d-fp-fader-slot{position:absolute;left:50%;top:4px;bottom:4px;width:2px;transform:translateX(-50%);background:#1A2333;border-radius:2px}",
+		".sf-v3d-fp-fader-fill{position:absolute;left:1px;right:1px;bottom:0;border-radius:2px;background:rgba(34,167,240,0.28);pointer-events:none}",
+		".sf-v3d-fp-fader-fill.is-bus{background:rgba(245,158,11,0.3)}",
+		".sf-v3d-fp-cap{position:absolute;left:-2px;right:-2px;height:10px;border-radius:2px;background:linear-gradient(180deg,#E2E8F0 0%,#94A3B8 46%,#475569 54%,#CBD5E1 100%);border:1px solid #0F172A;box-shadow:0 1px 3px rgba(0,0,0,0.85);pointer-events:none;transition:bottom 60ms linear}",
+		".sf-v3d-fp-cap::after{content:\"\";position:absolute;left:1px;right:1px;top:50%;height:1px;margin-top:-0.5px;background:#0F172A}",
+		".sf-v3d-fp-cap.is-bus{background:linear-gradient(180deg,#FEF3C7 0%,#F59E0B 48%,#B45309 55%,#FDE68A 100%)}",
+		".sf-v3d-fp-cap.is-dragging{transition:none;box-shadow:0 0 0 1px rgba(56,189,248,0.85),0 2px 5px rgba(0,0,0,0.9)}",
+		".sf-v3d-fp-meter{width:5px;height:76px;background:#05070C;border:1px solid #1C2536;border-radius:2px;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;pointer-events:none}",
+		".sf-v3d-fp-pill{padding:1px 5px;border-radius:4px;font-size:9px;font-weight:700;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;border:1px solid #263247;background:#111722;color:#8E9BB0;cursor:pointer;white-space:nowrap}",
+		".sf-v3d-fp-pill:hover{border-color:#38BDF8;color:#E2E8F0}",
+		".sf-v3d-fp-pill.is-on{background:#0D2436;border-color:#22A7F0;color:#7DD3FC}",
+		".sf-v3d-fp-bus-pills{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px;width:100%}",
+		".sf-v3d-fp-bus-pill{padding:1px 2px;border-radius:3px;font-size:7.5px;font-weight:700;border:1px solid #273247;background:#0F141F;color:#94A3B8;cursor:pointer;text-align:center;line-height:1.15}",
+		".sf-v3d-fp-bus-pill.is-on{background:#2E2109;border-color:#F59E0B;color:#FDE68A}",
 		".sf-v3d-fp-proc{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;padding:4px 6px;border-radius:5px;background:rgba(9,11,16,0.88);border:1px solid #222B3C;font-size:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#CBD5E1}",
-		".sf-v3d-fp-proc-rect{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:7px;padding:5px 8px;border-radius:6px;background:rgba(9,12,18,0.92);border:1px solid #263247;font-size:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#CBD5E1}",
+		".sf-v3d-fp-proc-rect{display:flex;flex-direction:column;gap:4px;padding:5px 7px;border-radius:6px;background:#060910;border:1px solid #243249;font-size:9.5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#CBD5E1;box-shadow:inset 0 1px 12px rgba(0,0,0,0.7);min-width:0;overflow:hidden}",
+		".sf-v3d-fp-proc-rect.is-screen-pulse{animation:sfV3dScreenPulse .6s ease-out}",
+		".sf-v3d-fp-lcd-tabs{display:flex;align-items:center;gap:2px;background:#0B101A;border:1px solid #1C273B;border-radius:4px;padding:1px}",
+		".sf-v3d-fp-lcd-tab{flex:1 1 0;padding:1.5px 4px;border-radius:3px;font-size:8.5px;font-weight:700;color:#7D8DA6;background:transparent;border:none;cursor:pointer;white-space:nowrap;text-align:center}",
+		".sf-v3d-fp-lcd-tab:hover{color:#E2E8F0}",
+		".sf-v3d-fp-lcd-tab.is-on{background:#133046;color:#7DD3FC;box-shadow:inset 0 0 0 1px rgba(56,189,248,0.45)}",
+		".sf-v3d-fp-gbf-badge{display:inline-flex;align-items:center;gap:3px;padding:1px 5px;border-radius:4px;font-size:8.5px;font-weight:700;border:1px solid #10B981;background:#0B261E;color:#A7F3D0;white-space:nowrap}",
+		".sf-v3d-fp-gbf-badge.is-warn{border-color:#F59E0B;background:#2C1F08;color:#FDE68A}",
+		".sf-v3d-fp-gbf-badge.is-ring{border-color:#F87171;background:#450A0A;color:#FEE2E2;animation:sfV3dRingPulse .9s ease-in-out infinite}",
+		".sf-v3d-fp-range{height:10px;accent-color:#38BDF8;cursor:pointer;min-width:0}",
+		".sf-v3d-fp-geq{display:flex;align-items:stretch;gap:1px;height:44px;padding:3px 2px;background:#04070D;border:1px solid #1C273B;border-radius:4px}",
+		".sf-v3d-fp-geq-col{flex:1 1 0;min-width:0;position:relative;display:flex;flex-direction:column;justify-content:center;cursor:pointer;border:none;background:transparent;padding:0}",
+		".sf-v3d-fp-geq-col::before{content:\"\";position:absolute;left:0;right:0;top:50%;height:1px;background:#1E293B}",
+		".sf-v3d-fp-geq-col.is-ring{background:rgba(239,68,68,0.22);animation:sfV3dRingPulse .9s ease-in-out infinite}",
+		".sf-v3d-fb-marker{animation:sfV3dFbLine .85s ease-in-out infinite}",
+		"@keyframes sfV3dFbLine{0%,100%{opacity:1}50%{opacity:.28}}",
+		"@keyframes sfV3dRingPulse{0%,100%{box-shadow:0 0 0 0 rgba(248,113,113,0.7)}50%{box-shadow:0 0 0 2px rgba(248,113,113,0.18),0 0 8px rgba(239,68,68,0.65)}}",
+		"@keyframes sfV3dScreenPulse{0%{border-color:#22D3EE;box-shadow:0 0 0 2px rgba(34,211,238,0.6),inset 0 1px 12px rgba(0,0,0,0.7)}100%{border-color:#243249;box-shadow:inset 0 1px 12px rgba(0,0,0,0.7)}}",
 		".sf-v3d-fullscreen{position:fixed!important;inset:0!important;z-index:9999!important;width:100vw!important;height:100vh!important;max-width:none!important;margin:0!important;border-radius:0!important;overflow-y:auto!important;background:#0B0E14!important;padding:12px!important;display:flex!important;flex-direction:column!important}",
 		".sf-v3d-softkey-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:4px 6px;border-radius:5px;background:rgba(9,11,16,0.9);border:1px solid #222B3C}",
 		".sf-v3d-softkey-btn{display:inline-flex;align-items:center;gap:3px;padding:3px 7px;border-radius:4px;border:1px solid #2A3448;background:#141924;color:#CBD5E1;font-size:10px;font-weight:600;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;cursor:pointer;transition:border-color .15s,background .15s,color .15s}",
@@ -668,6 +717,103 @@ function v3dPickAndDragTarget(opts) {
 	return best;
 }
 
+var V3D_FADER_KNOTS = [
+	[-60, 0],
+	[-40, 12],
+	[-20, 35],
+	[-10, 53],
+	[0, 75],
+	[10, 100]
+];
+
+function v3dDbToFaderPct(db) {
+	const n = Number(db);
+	if (!Number.isFinite(n) || n <= -60) return 0;
+	if (n >= 10) return 100;
+	for (let i = 0; i < V3D_FADER_KNOTS.length - 1; i++) {
+		const [d0, p0] = V3D_FADER_KNOTS[i];
+		const [d1, p1] = V3D_FADER_KNOTS[i + 1];
+		if (n >= d0 && n <= d1) {
+			return Number((p0 + ((n - d0) / (d1 - d0)) * (p1 - p0)).toFixed(2));
+		}
+	}
+	return 0;
+}
+
+function v3dFaderRatioToDb(ratio) {
+	const r = Number(ratio);
+	if (!Number.isFinite(r) || r <= 0) return -60;
+	if (r >= 1) return 10;
+	const pct = r * 100;
+	for (let i = 0; i < V3D_FADER_KNOTS.length - 1; i++) {
+		const [d0, p0] = V3D_FADER_KNOTS[i];
+		const [d1, p1] = V3D_FADER_KNOTS[i + 1];
+		if (pct >= p0 && pct <= p1) {
+			const val = d0 + ((pct - p0) / (p1 - p0)) * (d1 - d0);
+			return Math.round(v3dClamp(val, -60, 10) * 10) / 10;
+		}
+	}
+	return -60;
+}
+
+function v3dFreqToSvgX(hz, width) {
+	const w = (typeof width === "number" && Number.isFinite(width) && width > 0) ? width : 200;
+	const f = v3dClamp(Number(hz) || 20, 20, 20000);
+	return (Math.log10(f / 20) / 3) * w;
+}
+
+function v3dBuildPeqCurvePath(strip, width, height) {
+	const w = (typeof width === "number" && Number.isFinite(width) && width > 0) ? width : 200;
+	const h = (typeof height === "number" && Number.isFinite(height) && height > 0) ? height : 58;
+	const midY = h * 0.5;
+	const halfSpan = Math.max(4, midY - 2);
+	const ac = SF.acoustics || null;
+	const evalFn = (typeof globalThis.computeStripEqAtHz === "function")
+		? globalThis.computeStripEqAtHz
+		: (ac && typeof ac.computeStripEqAtHz === "function" ? ac.computeStripEqAtHz : null);
+	const N = 40;
+	const segs = [];
+	for (let i = 0; i < N; i++) {
+		const t = i / (N - 1);
+		const hz = 20 * Math.pow(1000, t);
+		let db = 0;
+		if (strip && evalFn) {
+			try {
+				const raw = Number(evalFn(strip, hz));
+				db = Number.isFinite(raw) ? raw : 0;
+			} catch {
+				db = 0;
+			}
+		}
+		const x = t * w;
+		const y = v3dClamp(midY - (db / 18) * halfSpan, 2, h - 2);
+		segs.push(`${i === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)}`);
+	}
+	return segs.join(" ");
+}
+
+var V3D_GEQ_FREQS_FALLBACK = [
+	31, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630,
+	800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000
+];
+
+function v3dGetGeqFreqs() {
+	if (typeof GEQ_FREQS !== "undefined" && Array.isArray(GEQ_FREQS) && GEQ_FREQS.length > 0) return GEQ_FREQS;
+	if (SF.acoustics && Array.isArray(SF.acoustics.GEQ_BANDS) && SF.acoustics.GEQ_BANDS.length > 0) return SF.acoustics.GEQ_BANDS;
+	return V3D_GEQ_FREQS_FALLBACK;
+}
+
+function v3dShortMicName(meta) {
+	if (!meta || !meta.name) return "";
+	return String(meta.name)
+		.replace(/^(Shure|Sennheiser|AKG|Neumann|Royer|Audix|Electro-Voice|DPA|Crown|Rode)\s+/i, "")
+		.replace(/\s*\([^)]*\)\s*/g, "")
+		.slice(0, 12)
+		.trim();
+}
+
+var V3D_PEQ_COLORS = ["#38BDF8", "#10B981", "#F59E0B", "#F472B6"];
+
 SF.venue3d = {
 	getActiveInputIndices: v3dGetActiveInputIndices,
 	findMicEntry: v3dFindMicEntry,
@@ -682,7 +828,10 @@ SF.venue3d = {
 	createCrowdAgents: v3dCreateCrowdAgents,
 	stepCrowdAgents: v3dStepCrowdAgents,
 	getActiveScenarioHighlight: v3dGetActiveScenarioHighlight,
-	pickAndDragTarget: v3dPickAndDragTarget
+	pickAndDragTarget: v3dPickAndDragTarget,
+	v3dDbToFaderPct,
+	v3dFaderRatioToDb,
+	v3dBuildPeqCurvePath
 };
 
 var Venue3D = ({
@@ -707,7 +856,21 @@ var Venue3D = ({
 	const simRootRef = import_react.useRef(null);
 	const [camPreset, setCamPreset] = import_react.useState("aerial");
 	const [fpExpanded, setFpExpanded] = import_react.useState(true);
+	const [fpScreenOpen, setFpScreenOpen] = import_react.useState(true);
+	const [fpBank, setFpBank] = import_react.useState("1-12");
+	const [fpScreenTab, setFpScreenTab] = import_react.useState("overview");
+	const [fpSelectedPeqBand, setFpSelectedPeqBand] = import_react.useState(2);
+	const [fpScreenPulse, setFpScreenPulse] = import_react.useState(false);
+	const [fpHwGlowKey, setFpHwGlowKey] = import_react.useState(null);
+	const [fpDragging, setFpDragging] = import_react.useState(null);
 	const [localSelectedCh, setLocalSelectedCh] = import_react.useState(0);
+	const fpBankRef = import_react.useRef(fpBank);
+	const fpPulseTimerRef = import_react.useRef(null);
+	const fpGlowTimerRef = import_react.useRef(null);
+	const fpDragStateRef = import_react.useRef(null);
+	const lastHwAtRef = import_react.useRef(0);
+	const lastSelTargetAtRef = import_react.useRef(null);
+	fpBankRef.current = fpBank;
 	const [fpMeters, setFpMeters] = import_react.useState(() => ({
 		strips: new Array(24).fill(-48),
 		gr: new Array(24).fill(0)
@@ -852,6 +1015,113 @@ var Venue3D = ({
 			try { unsubSoftkey(); } catch {}
 		};
 	}, []);
+
+	const triggerFpScreenPulse = import_react.useCallback(() => {
+		setFpScreenPulse(false);
+		if (fpPulseTimerRef.current) window.clearTimeout(fpPulseTimerRef.current);
+		const schedule = () => {
+			setFpScreenPulse(true);
+			fpPulseTimerRef.current = window.setTimeout(() => {
+				setFpScreenPulse(false);
+				fpPulseTimerRef.current = null;
+			}, 600);
+		};
+		if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+			window.requestAnimationFrame(schedule);
+		} else {
+			schedule();
+		}
+	}, []);
+
+	const triggerFpHwGlow = import_react.useCallback((key) => {
+		if (!key) return;
+		setFpHwGlowKey(key);
+		if (fpGlowTimerRef.current) window.clearTimeout(fpGlowTimerRef.current);
+		fpGlowTimerRef.current = window.setTimeout(() => {
+			setFpHwGlowKey(null);
+			fpGlowTimerRef.current = null;
+		}, 700);
+	}, []);
+
+	const maybeAutoSwitchFpBank = import_react.useCallback((ch) => {
+		if (fpBankRef.current === "all" || typeof ch !== "number" || !Number.isFinite(ch)) return;
+		setFpBank(ch >= 12 ? "13-24" : "1-12");
+	}, []);
+
+	import_react.useEffect(() => {
+		return () => {
+			if (fpPulseTimerRef.current) window.clearTimeout(fpPulseTimerRef.current);
+			if (fpGlowTimerRef.current) window.clearTimeout(fpGlowTimerRef.current);
+		};
+	}, []);
+
+	import_react.useEffect(() => {
+		const id = window.setTimeout(() => {
+			handleResizeRef.current?.();
+		}, 40);
+		return () => window.clearTimeout(id);
+	}, [camPreset, fpExpanded]);
+
+	import_react.useEffect(() => {
+		if (!SF.bus || typeof SF.bus.on !== "function") return;
+		const unsub = SF.bus.on("ui:sel", (payload) => {
+			if (!payload || payload.source === "show") return;
+			setFpScreenOpen(true);
+			triggerFpScreenPulse();
+			if (payload.kind === "ch" && typeof payload.ch === "number") {
+				setLocalSelectedCh(payload.ch);
+				maybeAutoSwitchFpBank(payload.ch);
+				if (payload.source === "desk") {
+					triggerFpHwGlow(`ch-${payload.ch}`);
+				}
+			} else if (payload.kind === "bus" && payload.bus) {
+				if (payload.source === "desk") {
+					triggerFpHwGlow(`bus-${payload.bus}`);
+				}
+			}
+		});
+		return () => {
+			try { unsub(); } catch {}
+		};
+	}, [triggerFpScreenPulse, triggerFpHwGlow, maybeAutoSwitchFpBank]);
+
+	const ctxHwActivity = ctx && ctx.lastHwActivity;
+	import_react.useEffect(() => {
+		if (!ctxHwActivity || typeof ctxHwActivity !== "object") return;
+		const ts = Number(ctxHwActivity.at) || 0;
+		if (ts && ts === lastHwAtRef.current) return;
+		lastHwAtRef.current = ts || Date.now();
+		setFpScreenOpen(true);
+		triggerFpScreenPulse();
+		if (ctxHwActivity.kind === "bus" && ctxHwActivity.bus) {
+			triggerFpHwGlow(`bus-${ctxHwActivity.bus}`);
+		} else if (typeof ctxHwActivity.ch === "number") {
+			setLocalSelectedCh(ctxHwActivity.ch);
+			maybeAutoSwitchFpBank(ctxHwActivity.ch);
+			triggerFpHwGlow(`ch-${ctxHwActivity.ch}`);
+		}
+	}, [ctxHwActivity, triggerFpScreenPulse, triggerFpHwGlow, maybeAutoSwitchFpBank]);
+
+	const ctxSelTarget = ctx && ctx.selectedTarget;
+	import_react.useEffect(() => {
+		if (!ctxSelTarget || typeof ctxSelTarget !== "object") return;
+		const stamp = ctxSelTarget.at != null
+			? `${ctxSelTarget.kind}:${ctxSelTarget.ch}:${ctxSelTarget.bus}:${ctxSelTarget.at}`
+			: `${ctxSelTarget.kind}:${ctxSelTarget.ch}:${ctxSelTarget.bus}`;
+		if (lastSelTargetAtRef.current === null) {
+			lastSelTargetAtRef.current = stamp;
+			return;
+		}
+		if (stamp === lastSelTargetAtRef.current) return;
+		lastSelTargetAtRef.current = stamp;
+		if (ctxSelTarget.kind === "ch" && typeof ctxSelTarget.ch === "number") {
+			maybeAutoSwitchFpBank(ctxSelTarget.ch);
+		}
+		if (ctxSelTarget.source !== "show") {
+			setFpScreenOpen(true);
+			triggerFpScreenPulse();
+		}
+	}, [ctxSelTarget, maybeAutoSwitchFpBank, triggerFpScreenPulse]);
 
 	import_react.useEffect(() => {
 		if (!v3dIsFirstPersonPreset(camPreset) || !fpExpanded) return;
@@ -2384,41 +2654,160 @@ var Venue3D = ({
 		? (MIX_BUS_DEFS.find((b) => b.key === fpBusKey) || null)
 		: null;
 	const fpBusLabel = (fpBusMaster.label && fpBusMaster.label.trim()) || (fpBusDef && fpBusDef.full) || fpBusKey;
-	const fpBusGeqCuts = fpBusMaster.geqCuts && typeof fpBusMaster.geqCuts === "object"
-		? Object.entries(fpBusMaster.geqCuts)
-			.filter(([, v]) => Math.abs(Number(v) || 0) >= 0.5)
-			.slice(0, 4)
-			.map(([hz, v]) => `${v3dFmtHz(hz)}:${Number(v) > 0 ? "+" : ""}${Number(v).toFixed(0)}`)
-		: [];
+	const fpGeqFreqs = v3dGetGeqFreqs();
+	const fpBusGeqMap = (fpBusMaster.geqCuts && typeof fpBusMaster.geqCuts === "object") ? fpBusMaster.geqCuts : {};
+	const fpBusGeqCuts = Object.entries(fpBusGeqMap)
+		.filter(([, v]) => Math.abs(Number(v) || 0) >= 0.5)
+		.slice(0, 4)
+		.map(([hz, v]) => `${v3dFmtHz(hz)}:${Number(v) > 0 ? "+" : ""}${Number(v).toFixed(0)}`);
 	const fpConn = (ctx && ctx.connection) || null;
-	const handleFpSelectCh = (ch) => {
-		setLocalSelectedCh(ch);
-		if (ctx && typeof ctx.setSelectedCh === "function") ctx.setSelectedCh(ch);
-		if (ctx && typeof ctx.setSelectedTarget === "function") ctx.setSelectedTarget({ kind: "ch", ch });
-	};
-	const handleFpSelectBus = (bus) => {
-		if (ctx && typeof ctx.setBusMode === "function") ctx.setBusMode(bus);
-		if (ctx && typeof ctx.setSelectedTarget === "function") ctx.setSelectedTarget({ kind: "bus", bus });
-	};
+	const bank1To12 = activeInputIndices.filter((ch) => ch < 12);
+	const bank13To24 = activeInputIndices.filter((ch) => ch >= 12);
+	const visibleFpChannels = fpBank === "all"
+		? activeInputIndices
+		: (fpBank === "13-24"
+			? (bank13To24.length > 0 ? bank13To24 : bank1To12)
+			: (bank1To12.length > 0 ? bank1To12 : bank13To24));
+	const globalGbfDb = typeof effMetrics.gbfDb === "number" && Number.isFinite(effMetrics.gbfDb) ? effMetrics.gbfDb : 8.0;
+	const wallSharePct = typeof effMetrics.wallReflectionSharePct === "number" && Number.isFinite(effMetrics.wallReflectionSharePct)
+		? Math.round(effMetrics.wallReflectionSharePct)
+		: null;
+	const fpWorstFbHz = typeof effMetrics.worstFeedbackHz === "number" && Number.isFinite(effMetrics.worstFeedbackHz)
+		? effMetrics.worstFeedbackHz
+		: effFeedbackHz;
+	const fpWorstMicId = typeof effMetrics.worstMicStripId === "number" ? effMetrics.worstMicStripId : null;
+	const fpSelMicEntry = v3dFindMicEntry(activeScene.mics, fpSelectedCh);
+	const fpSelMicMeta = fpSelMicEntry ? v3dGetMicMeta(fpSelMicEntry.micId) : null;
+	const fpSelMicShort = v3dShortMicName(fpSelMicMeta) || (fpSelMicEntry && fpSelMicEntry.micId ? String(fpSelMicEntry.micId).toUpperCase() : "");
+	const fpSelPerMic = Array.isArray(effMetrics.perMic)
+		? (effMetrics.perMic.find((m) => m && m.stripId === fpSelectedCh) || null)
+		: null;
+	const fpSelMicGbf = (!isBusTarget && fpSelPerMic && typeof fpSelPerMic.gbfDb === "number" && Number.isFinite(fpSelPerMic.gbfDb) && fpSelPerMic.gbfDb < 47)
+		? fpSelPerMic.gbfDb
+		: globalGbfDb;
+	const fpBadgeGbf = isBusTarget ? globalGbfDb : fpSelMicGbf;
+	const fpIsRinging = fpBadgeGbf <= 0 || (Boolean(effMetrics.ringAlert) && fpBadgeGbf < 3);
+	const fpIsGbfWarn = !fpIsRinging && fpBadgeGbf < 6;
+	const fpSelSensMvPa = (fpSelMicMeta && typeof fpSelMicMeta.sensitivityMvPa === "number") ? fpSelMicMeta.sensitivityMvPa : null;
+	const fpSelSensDbvPa = (fpSelPerMic && typeof fpSelPerMic.sensitivityDbvPa === "number" && Number.isFinite(fpSelPerMic.sensitivityDbvPa))
+		? fpSelPerMic.sensitivityDbvPa
+		: (fpSelSensMvPa ? Number((20 * Math.log10(fpSelSensMvPa / 1000)).toFixed(1)) : null);
+	const fpSelGainDb = (fpSelStrip && typeof fpSelStrip.gain === "number" && Number.isFinite(fpSelStrip.gain)) ? fpSelStrip.gain : 28;
+	const fpSelMeterDb = Number((fpMeters.strips && fpMeters.strips[fpSelectedCh]) ?? -48);
+	const fpSelIsClip = fpSelMeterDb >= -1 || (fpSelStrip && typeof fpSelStrip.gain === "number" && fpSelStrip.gain >= 50 && !fpSelStrip.pad);
+	const fpNearestGeqIdx = fpGeqFreqs.reduce((bestIdx, hz, idx) => (
+		Math.abs(Math.log2(Math.max(1, hz) / Math.max(1, fpWorstFbHz))) < Math.abs(Math.log2(Math.max(1, fpGeqFreqs[bestIdx]) / Math.max(1, fpWorstFbHz)))
+			? idx
+			: bestIdx
+	), 0);
+
 	const dispatchFpControl = (ev) => {
 		if (ctx && typeof ctx.applyControl === "function") ctx.applyControl(ev, "ui");
 	};
+	const handleFpSelectCh = (ch) => {
+		setLocalSelectedCh(ch);
+		setFpScreenOpen(true);
+		triggerFpScreenPulse();
+		maybeAutoSwitchFpBank(ch);
+		if (ctx && typeof ctx.applyControl === "function") {
+			ctx.applyControl({ control: "sel", ch }, "ui");
+		}
+		if (ctx && typeof ctx.setSelectedCh === "function") ctx.setSelectedCh(ch);
+		if (ctx && typeof ctx.setSelectedTarget === "function") {
+			ctx.setSelectedTarget({ kind: "ch", ch, bus: fpBusKey, control: "sel", source: "ui", at: Date.now() });
+		}
+	};
+	const handleFpSelectBus = (bus) => {
+		setFpScreenOpen(true);
+		triggerFpScreenPulse();
+		if (ctx && typeof ctx.applyControl === "function") {
+			ctx.applyControl({ control: "bus_sel", bus }, "ui");
+		}
+		if (ctx && typeof ctx.setBusMode === "function") ctx.setBusMode(bus);
+		if (ctx && typeof ctx.setSelectedTarget === "function") {
+			ctx.setSelectedTarget({ kind: "bus", bus, ch: fpSelectedCh, control: "bus_sel", source: "ui", at: Date.now() });
+		}
+	};
 	const fpFmtDb = (val) => {
 		const n = Number(val ?? -60);
-		if (n <= -59) return "-∞";
-		return `${n > 0 ? "+" : ""}${n.toFixed(0)}`;
+		if (!Number.isFinite(n) || n <= -59) return "-∞";
+		const rounded = Math.round(n);
+		if (rounded === 0) return "+0";
+		return `${rounded > 0 ? "+" : ""}${rounded}`;
 	};
-	const peqMiniPath = (() => {
-		if (!fpSelStrip || !fpSelStrip.peqEnabled || !Array.isArray(fpSelStrip.peqBands) || fpSelStrip.peqBands.length === 0) {
-			return "M 2 10 L 58 10";
-		}
-		const pts = fpSelStrip.peqBands.slice(0, 4).map((b, idx) => {
-			const px = 8 + idx * 14;
-			const py = v3dClamp(10 - (Number(b && b.gain) || 0) * 0.55, 2, 18);
-			return `${px.toFixed(1)} ${py.toFixed(1)}`;
-		});
-		return `M 2 10 L ${pts.join(" L ")} L 58 10`;
-	})();
+	const makeFpFaderHandlers = (target, currentDb, onChangeDb, onSelectTarget) => {
+		const key = target.kind === "bus" ? `bus-${target.bus}` : `ch-${target.ch}`;
+		const readDb = (el, clientY) => {
+			const rect = el.getBoundingClientRect();
+			const ratio = v3dClamp(1 - (clientY - rect.top) / Math.max(1, rect.height), 0, 1);
+			return Math.round(v3dFaderRatioToDb(ratio));
+		};
+		return {
+			onClick: (e) => {
+				e.stopPropagation();
+			},
+			onPointerDown: (e) => {
+				e.stopPropagation();
+				try { e.currentTarget.setPointerCapture?.(e.pointerId); } catch {}
+				const nextDb = readDb(e.currentTarget, e.clientY);
+				fpDragStateRef.current = { key, pointerId: e.pointerId, lastDb: nextDb };
+				setFpDragging({ key, db: nextDb });
+				if (typeof onSelectTarget === "function") onSelectTarget();
+				onChangeDb(nextDb);
+			},
+			onPointerMove: (e) => {
+				const stDrag = fpDragStateRef.current;
+				if (!stDrag || stDrag.key !== key) return;
+				e.stopPropagation();
+				const nextDb = readDb(e.currentTarget, e.clientY);
+				if (nextDb !== stDrag.lastDb) {
+					stDrag.lastDb = nextDb;
+					setFpDragging({ key, db: nextDb });
+					onChangeDb(nextDb);
+				}
+			},
+			onPointerUp: (e) => {
+				const stDrag = fpDragStateRef.current;
+				if (!stDrag || stDrag.key !== key) return;
+				e.stopPropagation();
+				try { e.currentTarget.releasePointerCapture?.(e.pointerId); } catch {}
+				fpDragStateRef.current = null;
+				setFpDragging(null);
+			},
+			onPointerCancel: (e) => {
+				const stDrag = fpDragStateRef.current;
+				if (!stDrag || stDrag.key !== key) return;
+				try { e.currentTarget.releasePointerCapture?.(e.pointerId); } catch {}
+				fpDragStateRef.current = null;
+				setFpDragging(null);
+			},
+			onWheel: (e) => {
+				e.stopPropagation();
+				if (typeof e.preventDefault === "function") e.preventDefault();
+				const delta = e.deltaY < 0 ? 1 : -1;
+				const base = Number.isFinite(Number(currentDb)) ? Number(currentDb) : -60;
+				const nextDb = Math.round(v3dClamp(base + delta, -60, 10));
+				if (typeof onSelectTarget === "function") onSelectTarget();
+				onChangeDb(nextDb);
+			}
+		};
+	};
+	const peqSvgW = 200;
+	const peqSvgH = 58;
+	const peqSvgPath = v3dBuildPeqCurvePath(fpSelStrip, peqSvgW, peqSvgH);
+	const peqBandsSafe = (fpSelStrip && Array.isArray(fpSelStrip.peqBands) && fpSelStrip.peqBands.length >= 4)
+		? fpSelStrip.peqBands.slice(0, 4)
+		: [
+			{ freq: 100, gain: 0, q: 1.4, type: "lowshelf" },
+			{ freq: 400, gain: 0, q: 1.4, type: "peaking" },
+			{ freq: 2000, gain: 0, q: 1.4, type: "peaking" },
+			{ freq: 8000, gain: 0, q: 1.4, type: "highshelf" }
+		];
+	const activePeqBandIdx = v3dClamp(fpSelectedPeqBand, 0, peqBandsSafe.length - 1);
+	const activePeqBand = peqBandsSafe[activePeqBandIdx] || peqBandsSafe[0];
+	const fpPeqLabels = ["LF", "LM", "HM", "HF"];
+	const fpShowFbMarker = globalGbfDb < 6 && Number.isFinite(fpWorstFbHz);
+	const fpFbMarkerX = v3dFreqToSvgX(fpWorstFbHz, peqSvgW);
 
 	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 		className: "grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch",
@@ -2509,7 +2898,7 @@ var Venue3D = ({
 						]
 					}),
 					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: `relative ${isFullscreen ? "flex-1 min-h-[460px]" : "h-[430px]"} bg-[#0B0E14] border border-[#222938] rounded overflow-hidden`,
+						className: `relative ${isFullscreen ? "flex-1 min-h-[460px]" : (isFirstPerson && fpExpanded ? "h-[580px]" : "h-[430px]")} bg-[#0B0E14] border border-[#222938] rounded overflow-hidden`,
 						children: [
 							/* @__PURE__ */ import_jsx_runtime.jsx("div", { ref: mountRef, "data-testid": "venue-3d-mount", className: "w-full h-full" }),
 							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -2601,268 +2990,906 @@ var Venue3D = ({
 								className: "sf-v3d-fp-console",
 								children: [
 									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-										className: "flex items-center justify-between gap-2 text-[10px] font-mono",
+										className: "sf-v3d-fp-hdr",
 										children: [
 											/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-												className: "flex items-center gap-1.5 text-[#E8EDF5] font-semibold",
+												className: "flex items-center gap-1.5 text-[#E8EDF5] font-semibold flex-wrap",
 												children: [
 													/* @__PURE__ */ import_jsx_runtime.jsx(SlidersVertical, { className: "w-3.5 h-3.5 text-[#38BDF8]" }),
-													/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "FP Mini Console" }),
+													/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "FOH Mini Console" }),
 													/* @__PURE__ */ import_jsx_runtime.jsx("span", {
 														className: `px-1.5 py-0.5 rounded text-[9px] border ${fpConn && fpConn.connected ? "bg-[#0D281F] border-[#10B981] text-[#A7F3D0]" : "bg-[#111622] border-[#2B3548] text-[#94A3B8]"}`,
 														children: fpConn && fpConn.connected ? `QU SYNC${fpConn.detectedModel ? ` (${fpConn.detectedModel})` : ""}` : "SIM"
+													}),
+													fpExpanded && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+														className: "flex items-center gap-1 ml-1",
+														children: [
+															["1-12", "1-12"],
+															["13-24", "13-24"],
+															["all", "ALL"]
+														].map(([bk, label]) => /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+															type: "button",
+															"data-testid": `venue-fp-bank-${bk}`,
+															onClick: () => setFpBank(bk),
+															className: `sf-v3d-fp-pill ${fpBank === bk ? "is-on" : ""}`,
+															children: label
+														}, bk))
 													})
 												]
 											}),
-											/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-												type: "button",
-												"data-testid": "venue-fp-toggle",
-												onClick: () => setFpExpanded((v) => !v),
-												className: "sf-v3d-btn",
-												children: fpExpanded ? "Collapse" : "Expand Console"
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex items-center gap-1.5",
+												children: [
+													fpExpanded && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+														type: "button",
+														"data-testid": "venue-fp-screen-toggle",
+														onClick: () => setFpScreenOpen((v) => !v),
+														className: `sf-v3d-fp-pill ${fpScreenOpen ? "is-on" : ""}`,
+														children: fpScreenOpen ? "Screen" : "Screen Off"
+													}),
+													/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+														type: "button",
+														"data-testid": "venue-fp-toggle",
+														onClick: () => setFpExpanded((v) => !v),
+														className: "sf-v3d-btn",
+														style: { padding: "2px 7px", fontSize: "9px" },
+														children: fpExpanded ? "Collapse" : "Expand Console"
+													})
+												]
 											})
 										]
 									}),
-									fpExpanded && /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, {
+									fpExpanded && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: `sf-v3d-fp-deck ${fpScreenOpen ? "" : "is-screen-hidden"}`,
 										children: [
 											/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-												className: "sf-v3d-fp-strips",
+												"data-testid": "venue-fp-fader-bank",
+												className: "sf-v3d-fp-bank",
 												children: [
-													activeInputIndices.map((ch) => {
-														const st = effStrips[ch] || {};
-														const faderVal = typeof st.fader === "number" ? st.fader : -60;
-														const faderPct = v3dClamp(((faderVal + 60) / 70) * 100, 0, 100);
-														const meterDb = Number((fpMeters.strips && fpMeters.strips[ch]) ?? -48);
-														const meterPct = v3dClamp(((meterDb + 54) / 54) * 100, 2, 100);
-														const meterColor = meterDb > -6 ? "#E53935" : meterDb > -18 ? "#F59E0B" : "#10B981";
-														const isSel = !isBusTarget && ch === fpSelectedCh;
-														const isScen = scenarioHighlight.offendingChs.has(ch);
-														return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-															"data-testid": `venue-fp-strip-${ch}`,
-															onClick: () => handleFpSelectCh(ch),
-															className: `sf-v3d-fp-strip ${isSel ? "is-selected" : ""} ${isScen ? "is-scenario" : ""}`,
-															children: [
-																/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-																	className: "w-full text-center text-[9px] text-[#CBD5E1] font-semibold truncate",
-																	title: st.name || `CH ${ch + 1}`,
-																	children: ["C", ch + 1]
-																}),
-																/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-																	className: "flex items-center gap-1.5 h-10",
-																	children: [
-																		/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																			className: "w-1.5 h-full bg-[#07090E] border border-[#1E2738] rounded-sm overflow-hidden flex flex-col justify-end",
-																			children: /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																				style: { height: `${meterPct}%`, backgroundColor: meterColor }
+													/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+														className: "sf-v3d-fp-strips",
+														children: visibleFpChannels.map((ch, idx) => {
+															const st = effStrips[ch] || {};
+															const dragKey = `ch-${ch}`;
+															const isDrag = Boolean(fpDragging && fpDragging.key === dragKey);
+															const rawFader = typeof st.fader === "number" ? st.fader : -60;
+															const faderVal = isDrag ? fpDragging.db : rawFader;
+															const faderPct = v3dDbToFaderPct(faderVal);
+															const meterDb = Number((fpMeters.strips && fpMeters.strips[ch]) ?? -48);
+															const meterPct = v3dClamp(((meterDb + 54) / 54) * 100, 2, 100);
+															const meterColor = meterDb > -6 ? "#E53935" : meterDb > -18 ? "#F59E0B" : "#10B981";
+															const isClipLed = meterDb >= -1 || (typeof st.gain === "number" && st.gain >= 50 && !st.pad);
+															const isFbkLed = fpWorstMicId === ch && globalGbfDb < 4;
+															const isSel = !isBusTarget && ch === fpSelectedCh;
+															const isScen = scenarioHighlight.offendingChs.has(ch);
+															const isHwMoving = fpHwGlowKey === dragKey;
+															const faderHandlers = makeFpFaderHandlers(
+																{ kind: "ch", ch },
+																rawFader,
+																(nextDb) => dispatchFpControl({ control: "fader", ch, db: nextDb }),
+																() => handleFpSelectCh(ch)
+															);
+															const shortName = st.name ? String(st.name).trim().slice(0, 6) : "";
+															return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																"data-testid": `venue-fp-strip-${ch}`,
+																onClick: () => handleFpSelectCh(ch),
+																className: `sf-v3d-fp-strip ${isSel ? "is-selected" : ""} ${isScen ? "is-scenario" : ""} ${isHwMoving ? "is-hw-moving" : ""}`,
+																children: [
+																	/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																		className: "w-full flex items-center justify-between gap-0.5 px-0.5",
+																		title: st.name || `CH ${ch + 1}`,
+																		children: [
+																			/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																				className: "text-[8.5px] text-[#E2E8F0] font-bold leading-none",
+																				children: ["C", ch + 1]
+																			}),
+																			/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																				className: "sf-v3d-fp-leds",
+																				children: [
+																					/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																						className: `sf-v3d-fp-led ${isClipLed ? "is-clip" : ""}`,
+																						title: "CLIP"
+																					}),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																						className: `sf-v3d-fp-led ${isFbkLed ? "is-fbk" : ""}`,
+																						title: "FBK"
+																					})
+																				]
 																			})
-																		}),
-																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-																			className: "w-2.5 h-full bg-[#07090E] border border-[#2B3548] rounded-sm relative overflow-hidden cursor-ns-resize",
+																		]
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																		className: "w-full text-center text-[7px] text-[#8E9BB0] leading-none truncate h-[8px]",
+																		title: st.name || `CH ${ch + 1}`,
+																		children: shortName || "\u00a0"
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																		type: "button",
+																		"data-testid": `venue-fp-sel-${ch}`,
+																		onClick: (e) => {
+																			e.stopPropagation();
+																			handleFpSelectCh(ch);
+																		},
+																		className: `sf-v3d-fp-sel-btn ${isSel ? "is-on" : ""}`,
+																		children: "SEL"
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																		className: "sf-v3d-fp-fader-row",
+																		children: [
+																			idx === 0 && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																				className: "sf-v3d-fp-ticks",
+																				children: [
+																					/* @__PURE__ */ import_jsx_runtime.jsx("span", { style: { bottom: "96%" }, children: "+10" }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("span", { style: { bottom: "75%" }, children: "0" }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("span", { style: { bottom: "53%" }, children: "-10" }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("span", { style: { bottom: "4%" }, children: "-∞" })
+																				]
+																			}),
+																			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																				className: "sf-v3d-fp-fader-well",
+																				...faderHandlers,
+																				children: [
+																					/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "sf-v3d-fp-fader-slot" }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("div", { style: { position: "absolute", left: 0, right: 0, bottom: "75%", height: "1px", background: "rgba(148,163,184,0.45)", pointerEvents: "none" } }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("div", { style: { position: "absolute", left: 2, right: 2, bottom: "53%", height: "1px", background: "rgba(100,116,139,0.35)", pointerEvents: "none" } }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																						className: "sf-v3d-fp-fader-fill",
+																						style: { height: `${faderPct}%` }
+																					}),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																						className: `sf-v3d-fp-cap ${isDrag ? "is-dragging" : ""}`,
+																						style: { bottom: `calc(${faderPct}% - 5px)` }
+																					})
+																				]
+																			}),
+																			/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																				className: "sf-v3d-fp-meter",
+																				children: /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																					style: { height: `${meterPct}%`, backgroundColor: meterColor }
+																				})
+																			})
+																		]
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																		className: "text-[8.5px] text-[#7DD3FC] tabular-nums leading-none",
+																		children: fpFmtDb(faderVal)
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																		className: "flex gap-0.5 w-full",
+																		children: [
+																			/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																				type: "button",
+																				onClick: (e) => {
+																					e.stopPropagation();
+																					handleFpSelectCh(ch);
+																					dispatchFpControl({ control: "mute", ch, mute: !st.mute });
+																				},
+																				className: `flex-1 py-0.5 rounded text-[7.5px] font-bold border leading-none ${st.mute ? "bg-[#7F1D1D] border-[#EF4444] text-[#FECACA]" : "bg-[#111622] border-[#263044] text-[#64748B]"}`,
+																				children: "M"
+																			}),
+																			/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																				type: "button",
+																				onClick: (e) => {
+																					e.stopPropagation();
+																					handleFpSelectCh(ch);
+																					dispatchFpControl({ control: "pafl", ch, value: !st.pafl });
+																				},
+																				className: `flex-1 py-0.5 rounded text-[7.5px] font-bold border leading-none ${st.pafl ? "bg-[#2E2109] border-[#F59E0B] text-[#FDE68A]" : "bg-[#111622] border-[#263044] text-[#64748B]"}`,
+																				children: "P"
+																			})
+																		]
+																	})
+																]
+															}, ch);
+														})
+													}),
+													/* @__PURE__ */ (() => {
+														const busDragKey = `bus-${fpBusKey}`;
+														const isBusDrag = Boolean(fpDragging && fpDragging.key === busDragKey);
+														const rawBusFader = typeof fpBusMaster.fader === "number" ? fpBusMaster.fader : 0;
+														const busFaderVal = isBusDrag ? fpDragging.db : rawBusFader;
+														const busFaderPct = v3dDbToFaderPct(busFaderVal);
+														const isBusHwMoving = fpHwGlowKey === busDragKey;
+														const busHandlers = makeFpFaderHandlers(
+															{ kind: "bus", bus: fpBusKey },
+															rawBusFader,
+															(nextDb) => dispatchFpControl({ control: "bus_fader", bus: fpBusKey, db: nextDb }),
+															() => handleFpSelectBus(fpBusKey)
+														);
+														return /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+															className: "sf-v3d-fp-bus-wrap",
+															children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																"data-testid": "venue-fp-bus-master",
+																onClick: () => handleFpSelectBus(fpBusKey),
+																className: `sf-v3d-fp-strip ${isBusTarget ? "is-selected" : ""} ${isBusHwMoving ? "is-hw-moving" : ""}`,
+																children: [
+																	/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																		className: "sf-v3d-fp-bus-pills",
+																		children: ["LR", "M1", "M2", "MTX1"].map((bk) => /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																			type: "button",
 																			onClick: (e) => {
 																				e.stopPropagation();
-																				const rect = e.currentTarget.getBoundingClientRect();
-																				const ratio = v3dClamp(1 - (e.clientY - rect.top) / Math.max(1, rect.height), 0, 1);
-																				const nextDb = Math.round(-60 + ratio * 70);
-																				dispatchFpControl({ control: "fader", ch, db: nextDb });
+																				handleFpSelectBus(bk);
 																			},
+																			className: `sf-v3d-fp-bus-pill ${fpBusKey === bk ? "is-on" : ""}`,
+																			children: bk
+																		}, bk))
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																		className: "w-full text-center text-[8px] text-[#FDE68A] font-bold truncate leading-none",
+																		title: fpBusLabel,
+																		children: fpBusKey
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																		type: "button",
+																		"data-testid": "venue-fp-bus-sel",
+																		onClick: (e) => {
+																			e.stopPropagation();
+																			handleFpSelectBus(fpBusKey);
+																		},
+																		className: `sf-v3d-fp-sel-btn ${isBusTarget ? "is-on" : ""}`,
+																		children: "SEL"
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																		className: "sf-v3d-fp-fader-row",
+																		children: [
+																			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																				className: "sf-v3d-fp-ticks",
+																				children: [
+																					/* @__PURE__ */ import_jsx_runtime.jsx("span", { style: { bottom: "96%" }, children: "+10" }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("span", { style: { bottom: "75%" }, children: "0" }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("span", { style: { bottom: "53%" }, children: "-10" }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("span", { style: { bottom: "4%" }, children: "-∞" })
+																				]
+																			}),
+																			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																				className: "sf-v3d-fp-fader-well",
+																				style: { width: "16px" },
+																				...busHandlers,
+																				children: [
+																					/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "sf-v3d-fp-fader-slot" }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("div", { style: { position: "absolute", left: 0, right: 0, bottom: "75%", height: "1px", background: "rgba(253,230,138,0.45)", pointerEvents: "none" } }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																						className: "sf-v3d-fp-fader-fill is-bus",
+																						style: { height: `${busFaderPct}%` }
+																					}),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																						className: `sf-v3d-fp-cap is-bus ${isBusDrag ? "is-dragging" : ""}`,
+																						style: { bottom: `calc(${busFaderPct}% - 5px)` }
+																					})
+																				]
+																			})
+																		]
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																		className: "text-[8.5px] text-[#FDE68A] tabular-nums leading-none",
+																		children: fpFmtDb(busFaderVal)
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																		type: "button",
+																		onClick: (e) => {
+																			e.stopPropagation();
+																			handleFpSelectBus(fpBusKey);
+																			dispatchFpControl({ control: "bus_mute", bus: fpBusKey, mute: !fpBusMaster.mute });
+																		},
+																		className: `w-full py-0.5 rounded text-[7.5px] font-bold border leading-none ${fpBusMaster.mute ? "bg-[#7F1D1D] border-[#EF4444] text-[#FECACA]" : "bg-[#111622] border-[#263044] text-[#64748B]"}`,
+																		children: "M"
+																	})
+																]
+															})
+														});
+													})()
+												]
+											}),
+											fpScreenOpen && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												"data-testid": "venue-fp-processing-rect",
+												className: `sf-v3d-fp-proc-rect ${fpScreenPulse ? "is-screen-pulse" : ""}`,
+												children: [
+													/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "flex items-center justify-between gap-1.5 min-w-0",
+														children: [
+															/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																className: "flex items-center gap-1.5 min-w-0 truncate",
+																children: [
+																	/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																		className: `${isBusTarget ? "text-[#FDE68A]" : "text-[#7DD3FC]"} font-bold truncate`,
+																		children: isBusTarget
+																			? `BUS ${fpBusKey}${fpBusLabel && fpBusLabel !== fpBusKey ? ` · ${fpBusLabel}` : ""}`
+																			: `CH ${String(fpSelectedCh + 1).padStart(2, "0")}${fpSelStrip && fpSelStrip.name ? ` · ${fpSelStrip.name}` : ""}`
+																	}),
+																	!isBusTarget && fpSelMicShort && /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																		className: "px-1 py-0.2 rounded bg-[#101827] border border-[#2A3954] text-[#BAE6FD] text-[8px] font-semibold shrink-0",
+																		children: fpSelMicShort
+																	})
+																]
+															}),
+															/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																"data-testid": "venue-fp-gbf-badge",
+																className: `sf-v3d-fp-gbf-badge ${fpIsRinging ? "is-ring" : (fpIsGbfWarn ? "is-warn" : "")}`,
+																children: fpIsRinging
+																	? `RING ${v3dFmtHz(fpWorstFbHz)}`
+																	: `GBF ${fpBadgeGbf >= 0 ? "+" : ""}${fpBadgeGbf.toFixed(1)} dB${wallSharePct != null ? ` · Walls ${wallSharePct}%` : ""}`
+															})
+														]
+													}),
+													isBusTarget
+														? /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+															className: "flex flex-col gap-1.5 flex-1 justify-between",
+															children: [
+																/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																	className: "flex flex-wrap items-center gap-1.5",
+																	children: [
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																			className: "tabular-nums text-[#7DD3FC] font-bold text-[9.5px]",
+																			children: ["MASTER ", fpFmtDb(fpBusMaster.fader), " dB"]
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																			type: "button",
+																			onClick: () => dispatchFpControl({ control: "bus_mute", bus: fpBusKey, mute: !fpBusMaster.mute }),
+																			className: `px-1.5 py-0.5 rounded border text-[8.5px] font-bold ${fpBusMaster.mute ? "bg-[#7F1D1D] border-[#EF4444] text-[#FECACA]" : "bg-[#131924] border-[#263044] text-[#94A3B8]"}`,
+																			children: fpBusMaster.mute ? "MUTED" : "MUTE"
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																			type: "button",
+																			onClick: () => dispatchFpControl({ control: "delay_in", bus: fpBusKey, enabled: !fpBusMaster.delayEnabled }),
+																			className: `px-1.5 py-0.5 rounded border text-[8.5px] font-semibold ${fpBusMaster.delayEnabled ? "bg-[#0D2436] border-[#22A7F0] text-[#BAE6FD]" : "bg-[#131924] border-[#263044] text-[#64748B]"}`,
+																			children: fpBusMaster.delayEnabled
+																				? `DELAY ${Math.round(fpBusMaster.delayMs ?? 0)} ms (ideal ${Math.round(effMetrics.idealDelayMs ?? 0)} ms)`
+																				: `DELAY OFF (ideal ${Math.round(effMetrics.idealDelayMs ?? 0)} ms)`
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																			type: "range",
+																			min: 0,
+																			max: 120,
+																			step: 1,
+																			"aria-label": "Bus Delay ms",
+																			value: Math.round(v3dClamp(fpBusMaster.delayMs ?? 0, 0, 120)),
+																			onChange: (e) => dispatchFpControl({ control: "delay_time", bus: fpBusKey, delayMs: Number(e.target.value) }),
+																			className: "sf-v3d-fp-range w-14"
+																		}),
+																		typeof effMetrics.nom === "number" && /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																			className: "text-[8px] text-[#94A3B8] tabular-nums ml-auto",
+																			children: ["NOM ", effMetrics.nom]
+																		})
+																	]
+																}),
+																/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																	className: "flex flex-col gap-0.5",
+																	children: [
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex items-center justify-between text-[8px] text-[#94A3B8]",
 																			children: [
-																				/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																					className: "absolute left-0 right-0 bottom-0 bg-[#22A7F0]/35",
-																					style: { height: `${faderPct}%` }
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																					className: fpBusGeqCuts.length > 0 ? "text-[#A7F3D0]" : "text-[#64748B]",
+																					children: ["GEQ ", fpBusGeqCuts.length > 0 ? fpBusGeqCuts.join(" ") : "FLAT"]
 																				}),
-																				/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																					className: "absolute left-0 right-0 h-1 bg-[#E2E8F0] rounded-sm",
-																					style: { bottom: `calc(${faderPct}% - 2px)` }
+																				/* @__PURE__ */ import_jsx_runtime.jsx("span", { className: "text-[#64748B]", children: "Click band to notch" })
+																			]
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																			"data-testid": "venue-fp-bus-geq",
+																			className: "sf-v3d-fp-geq",
+																			children: fpGeqFreqs.map((hz, gi) => {
+																				const db = Number(fpBusGeqMap[hz] ?? fpBusGeqMap[String(hz)] ?? 0);
+																				const isRingBand = globalGbfDb < 6 && gi === fpNearestGeqIdx;
+																				const pct = v3dClamp(Math.abs(db) / 15 * 48, 0, 48);
+																				const barStyle = db < -0.2
+																					? { position: "absolute", left: "1px", right: "1px", top: "50%", height: `${pct}%`, background: "#10B981", borderRadius: "1px" }
+																					: (db > 0.2
+																						? { position: "absolute", left: "1px", right: "1px", bottom: "50%", height: `${pct}%`, background: "#F59E0B", borderRadius: "1px" }
+																						: { position: "absolute", left: "1px", right: "1px", top: "calc(50% - 1px)", height: "2px", background: isRingBand ? "#EF4444" : "#334155" });
+																				return /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					title: `${v3dFmtHz(hz)}: ${db >= 0 ? "+" : ""}${db.toFixed(0)} dB`,
+																					onClick: () => {
+																						const nextCut = db <= -12 ? 0 : (db - 3);
+																						dispatchFpControl({ control: "geq_band", bus: fpBusKey, bandIdx: gi, hz, db: nextCut });
+																					},
+																					className: `sf-v3d-fp-geq-col ${isRingBand ? "is-ring" : ""}`,
+																					children: /* @__PURE__ */ import_jsx_runtime.jsx("span", { style: barStyle })
+																				}, hz);
+																			})
+																		})
+																	]
+																})
+															]
+														})
+														: (fpSelStrip && /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, {
+															children: [
+																/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																	className: "sf-v3d-fp-lcd-tabs",
+																	children: [
+																		["overview", "Overview", "venue-fp-screen-tab-overview"],
+																		["preamp", "Preamp", "venue-fp-screen-tab-preamp"],
+																		["peq", "PEQ", "venue-fp-screen-tab-peq"],
+																		["dyn", "Dyn", "venue-fp-screen-tab-dyn"],
+																		["sends", "Sends", "venue-fp-screen-tab-sends"]
+																	].map(([tk, label, tid]) => /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																		type: "button",
+																		"data-testid": tid,
+																		onClick: () => setFpScreenTab(tk),
+																		className: `sf-v3d-fp-lcd-tab ${fpScreenTab === tk ? "is-on" : ""}`,
+																		children: label
+																	}, tk))
+																}),
+																fpScreenTab === "overview" && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																	className: "flex flex-col gap-1 flex-1 justify-between",
+																	children: [
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex flex-wrap items-center gap-1 text-[8.5px]",
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																					className: "text-[#E2E8F0] tabular-nums font-semibold",
+																					children: ["GAIN ", fpSelGainDb >= 0 ? "+" : "", Math.round(fpSelGainDb), "dB"]
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: -5,
+																					max: 60,
+																					step: 1,
+																					"data-testid": "venue-fp-proc-gain",
+																					"aria-label": "Preamp Gain dB",
+																					value: Math.round(v3dClamp(fpSelGainDb, -5, 60)),
+																					onChange: (e) => dispatchFpControl({ control: "preamp_gain", ch: fpSelectedCh, gainDb: Number(e.target.value) }),
+																					className: "sf-v3d-fp-range w-16"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "phantom", ch: fpSelectedCh, value: !fpSelStrip.phantom }),
+																					className: `px-1 rounded border text-[8px] ${fpSelStrip.phantom ? "bg-[#7F1D1D] border-[#EF4444] text-[#FECACA]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: "+48V"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "pad", ch: fpSelectedCh, value: !fpSelStrip.pad }),
+																					className: `px-1 rounded border text-[8px] ${fpSelStrip.pad ? "bg-[#2E2109] border-[#F59E0B] text-[#FDE68A]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: "PAD"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "polarity", ch: fpSelectedCh, value: !fpSelStrip.polarity }),
+																					className: `px-1 rounded border text-[8px] ${fpSelStrip.polarity ? "bg-[#1E293B] border-[#38BDF8] text-[#7DD3FC]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: "Ø"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "hpf_in", ch: fpSelectedCh, value: !fpSelStrip.hpf }),
+																					className: `px-1 rounded border text-[8px] ${fpSelStrip.hpf ? "bg-[#0D2436] border-[#22A7F0] text-[#BAE6FD]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: fpSelStrip.hpf ? `HPF ${Math.round(fpSelStrip.hpfHz ?? 80)}` : "HPF"
+																				}),
+																				fpSelIsClip && /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																					className: "px-1 rounded bg-[#7F1D1D] border border-[#EF4444] text-[#FEE2E2] text-[7.5px] font-bold",
+																					children: "CLIP"
+																				})
+																			]
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "grid gap-1.5 items-center",
+																			style: { gridTemplateColumns: "minmax(0, 1.35fr) minmax(0, 1fr)" },
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																					className: "relative flex flex-col gap-0.5 cursor-pointer",
+																					onClick: () => setFpScreenTab("peq"),
+																					title: "Click to edit 4-Band PEQ",
+																					children: [
+																						/* @__PURE__ */ import_jsx_runtime.jsxs("svg", {
+																							"data-testid": "venue-fp-peq-svg",
+																							width: peqSvgW,
+																							height: peqSvgH,
+																							viewBox: `0 0 ${peqSvgW} ${peqSvgH}`,
+																							className: "w-full h-[54px] bg-[#04070D] border border-[#1C273B] rounded",
+																							children: [
+																								/* @__PURE__ */ import_jsx_runtime.jsx("line", { x1: 0, y1: peqSvgH * 0.5, x2: peqSvgW, y2: peqSvgH * 0.5, stroke: "#243249", strokeWidth: 1 }),
+																								[100, 1000, 10000].map((hz) => /* @__PURE__ */ import_jsx_runtime.jsxs("g", {
+																									children: [
+																										/* @__PURE__ */ import_jsx_runtime.jsx("line", { x1: v3dFreqToSvgX(hz, peqSvgW), y1: 0, x2: v3dFreqToSvgX(hz, peqSvgW), y2: peqSvgH, stroke: "#182334", strokeWidth: 1, strokeDasharray: "2 2" }),
+																										/* @__PURE__ */ import_jsx_runtime.jsx("text", { x: v3dFreqToSvgX(hz, peqSvgW) + 2, y: peqSvgH - 3, fill: "#475569", fontSize: "7", children: hz >= 1000 ? `${hz / 1000}k` : String(hz) })
+																									]
+																								}, hz)),
+																								fpShowFbMarker && /* @__PURE__ */ import_jsx_runtime.jsx("line", {
+																									x1: fpFbMarkerX,
+																									y1: 0,
+																									x2: fpFbMarkerX,
+																									y2: peqSvgH,
+																									stroke: "#EF4444",
+																									strokeWidth: 1.5,
+																									strokeDasharray: "3 2",
+																									className: "sf-v3d-fb-marker"
+																								}),
+																								/* @__PURE__ */ import_jsx_runtime.jsx("path", {
+																									d: peqSvgPath,
+																									fill: "none",
+																									stroke: fpSelStrip.peqEnabled ? "#10B981" : (fpSelStrip.hpf ? "#38BDF8" : "#475569"),
+																									strokeWidth: 1.7
+																								}),
+																								peqBandsSafe.map((b, bi) => {
+																									const bx = v3dFreqToSvgX(b.freq || 1000, peqSvgW);
+																									const by = v3dClamp(peqSvgH * 0.5 - ((fpSelStrip.peqEnabled ? (Number(b.gain) || 0) : 0) / 18) * (peqSvgH * 0.5 - 2), 3, peqSvgH - 3);
+																									return /* @__PURE__ */ import_jsx_runtime.jsx("circle", {
+																										cx: bx,
+																										cy: by,
+																										r: 2.6,
+																										fill: fpSelStrip.peqEnabled ? V3D_PEQ_COLORS[bi] : "#475569",
+																										stroke: "#04070D",
+																										strokeWidth: 0.8
+																									}, bi);
+																								})
+																							]
+																						}),
+																						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																							className: "flex items-center justify-between text-[7.5px]",
+																							children: [
+																								/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																									className: fpSelStrip.peqEnabled ? "text-[#A7F3D0] font-semibold" : "text-[#64748B]",
+																									children: ["PEQ ", fpSelStrip.peqEnabled ? "IN" : "BYP"]
+																								}),
+																								/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																									className: "text-[#94A3B8] tabular-nums",
+																									children: peqBandsSafe.map((b, bi) => `${fpPeqLabels[bi]}:${(Number(b.gain) || 0) >= 0 ? "+" : ""}${Number(b.gain || 0).toFixed(0)}`).join(" ")
+																								})
+																							]
+																						})
+																					]
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																					className: "flex flex-col gap-1 text-[8px] min-w-0",
+																					children: [
+																						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																							className: "flex items-center justify-between gap-1",
+																							children: [
+																								/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																									className: fpSelStrip.gateEnabled ? "text-[#7DD3FC]" : "text-[#64748B]",
+																									children: fpSelStrip.gateEnabled ? `GATE ${Math.round(fpSelStrip.gateThresh ?? -40)}` : "GATE OFF"
+																								}),
+																								/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																									className: fpSelStrip.compEnabled ? "text-[#FDE68A]" : "text-[#64748B]",
+																									children: fpSelStrip.compEnabled ? `COMP ${fpSelStrip.compRatio ?? 2}:1` : "COMP OFF"
+																								})
+																							]
+																						}),
+																						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																							className: "flex items-center gap-1",
+																							children: [
+																								/* @__PURE__ */ import_jsx_runtime.jsx("span", { className: "text-[#F59E0B] text-[7.5px] font-bold w-4", children: "GR" }),
+																								/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																									className: "flex-1 h-2 bg-[#0A101B] border border-[#1E2A3F] rounded-sm overflow-hidden flex justify-end",
+																									children: /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																										style: {
+																											width: `${v3dClamp((Math.abs(fpSelGrDb) / 18) * 100, 0, 100)}%`,
+																											background: "linear-gradient(90deg,#EF4444,#F59E0B)",
+																											transition: "width 80ms linear"
+																										}
+																									})
+																								}),
+																								/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																									className: "text-[#FDE68A] tabular-nums w-7 text-right",
+																									children: [Math.abs(fpSelGrDb).toFixed(1)]
+																								})
+																							]
+																						}),
+																						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																							className: "flex flex-wrap gap-x-2 gap-y-0.5 text-[7.5px] text-[#94A3B8] tabular-nums pt-0.5 border-t border-[#172133]",
+																							children: [
+																								/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: fpSelStrip.lrAssign !== false ? "text-[#7DD3FC]" : "text-[#64748B]", children: ["LR ", fpSelStrip.lrAssign !== false ? "ON" : "OFF"] }),
+																								/* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: ["P ", Math.round(fpSelStrip.pan ?? 0)] }),
+																								/* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: ["M1 ", fpFmtDb(fpSelStrip.sends && fpSelStrip.sends.M1)] }),
+																								/* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: ["M2 ", fpFmtDb(fpSelStrip.sends && fpSelStrip.sends.M2)] }),
+																								/* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: ["FX1 ", fpFmtDb(fpSelStrip.sends && fpSelStrip.sends.FX1)] }),
+																								/* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: ["MTX ", fpFmtDb(fpSelStrip.sends && fpSelStrip.sends.MTX1)] })
+																							]
+																						})
+																					]
 																				})
 																			]
 																		})
 																	]
 																}),
-																/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																	className: "text-[9px] text-[#7DD3FC] tabular-nums",
-																	children: fpFmtDb(faderVal)
-																}),
-																/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-																	className: "flex gap-0.5 w-full",
+																fpScreenTab === "preamp" && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																	className: "flex flex-col gap-1.5 flex-1 justify-center text-[8.5px]",
 																	children: [
-																		/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-																			type: "button",
-																			onClick: (e) => {
-																				e.stopPropagation();
-																				dispatchFpControl({ control: "mute", ch, mute: !st.mute });
-																			},
-																			className: `flex-1 py-0.5 rounded text-[8px] font-bold border ${st.mute ? "bg-[#7F1D1D] border-[#EF4444] text-[#FECACA]" : "bg-[#111622] border-[#263044] text-[#64748B]"}`,
-																			children: "M"
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex items-center gap-2",
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: "w-16 text-[#E2E8F0] font-bold tabular-nums", children: ["GAIN ", fpSelGainDb >= 0 ? "+" : "", Math.round(fpSelGainDb), "dB"] }),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: -5,
+																					max: 60,
+																					step: 1,
+																					"data-testid": "venue-fp-proc-gain",
+																					value: Math.round(v3dClamp(fpSelGainDb, -5, 60)),
+																					onChange: (e) => dispatchFpControl({ control: "preamp_gain", ch: fpSelectedCh, gainDb: Number(e.target.value) }),
+																					className: "sf-v3d-fp-range flex-1"
+																				}),
+																				fpSelIsClip && /* @__PURE__ */ import_jsx_runtime.jsx("span", { className: "px-1 rounded bg-[#7F1D1D] border border-[#EF4444] text-[#FEE2E2] text-[8px] font-bold", children: "CLIP" })
+																			]
 																		}),
-																		/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-																			type: "button",
-																			onClick: (e) => {
-																				e.stopPropagation();
-																				dispatchFpControl({ control: "pafl", ch, value: !st.pafl });
-																			},
-																			className: `flex-1 py-0.5 rounded text-[8px] font-bold border ${st.pafl ? "bg-[#2E2109] border-[#F59E0B] text-[#FDE68A]" : "bg-[#111622] border-[#263044] text-[#64748B]"}`,
-																			children: "P"
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex flex-wrap items-center gap-1.5",
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "phantom", ch: fpSelectedCh, value: !fpSelStrip.phantom }),
+																					className: `px-1.5 py-0.5 rounded border text-[8.5px] font-bold ${fpSelStrip.phantom ? "bg-[#7F1D1D] border-[#EF4444] text-[#FECACA]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: "+48V"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "pad", ch: fpSelectedCh, value: !fpSelStrip.pad }),
+																					className: `px-1.5 py-0.5 rounded border text-[8.5px] font-bold ${fpSelStrip.pad ? "bg-[#2E2109] border-[#F59E0B] text-[#FDE68A]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: "PAD"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "polarity", ch: fpSelectedCh, value: !fpSelStrip.polarity }),
+																					className: `px-1.5 py-0.5 rounded border text-[8.5px] font-bold ${fpSelStrip.polarity ? "bg-[#0D2436] border-[#38BDF8] text-[#7DD3FC]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: "Ø POL"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "hpf_in", ch: fpSelectedCh, value: !fpSelStrip.hpf }),
+																					className: `px-1.5 py-0.5 rounded border text-[8.5px] font-bold ${fpSelStrip.hpf ? "bg-[#0D2436] border-[#22A7F0] text-[#BAE6FD]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: fpSelStrip.hpf ? `HPF ${Math.round(fpSelStrip.hpfHz ?? 80)}Hz` : "HPF OFF"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: 20,
+																					max: 400,
+																					step: 5,
+																					value: Math.round(v3dClamp(fpSelStrip.hpfHz ?? 80, 20, 400)),
+																					onChange: (e) => dispatchFpControl({ control: "hpf_freq", ch: fpSelectedCh, hz: Number(e.target.value) }),
+																					className: "sf-v3d-fp-range w-20"
+																				})
+																			]
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "text-[8px] text-[#94A3B8] tabular-nums",
+																			children: [
+																				"Mic Sens: ",
+																				fpSelSensMvPa != null ? `${fpSelSensMvPa} mV/Pa` : "—",
+																				fpSelSensDbvPa != null ? ` (${fpSelSensDbvPa} dBV/Pa)` : ""
+																			]
+																		})
+																	]
+																}),
+																fpScreenTab === "peq" && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																	className: "flex flex-col gap-1 flex-1 justify-between",
+																	children: [
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex items-center gap-1.5",
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("svg", {
+																					"data-testid": "venue-fp-peq-svg",
+																					width: peqSvgW,
+																					height: peqSvgH,
+																					viewBox: `0 0 ${peqSvgW} ${peqSvgH}`,
+																					className: "flex-1 h-[48px] bg-[#04070D] border border-[#1C273B] rounded",
+																					children: [
+																						/* @__PURE__ */ import_jsx_runtime.jsx("line", { x1: 0, y1: peqSvgH * 0.5, x2: peqSvgW, y2: peqSvgH * 0.5, stroke: "#243249", strokeWidth: 1 }),
+																						[100, 1000, 10000].map((hz) => /* @__PURE__ */ import_jsx_runtime.jsxs("g", {
+																							children: [
+																								/* @__PURE__ */ import_jsx_runtime.jsx("line", { x1: v3dFreqToSvgX(hz, peqSvgW), y1: 0, x2: v3dFreqToSvgX(hz, peqSvgW), y2: peqSvgH, stroke: "#182334", strokeWidth: 1, strokeDasharray: "2 2" }),
+																								/* @__PURE__ */ import_jsx_runtime.jsx("text", { x: v3dFreqToSvgX(hz, peqSvgW) + 2, y: peqSvgH - 3, fill: "#475569", fontSize: "7", children: hz >= 1000 ? `${hz / 1000}k` : String(hz) })
+																							]
+																						}, hz)),
+																						fpShowFbMarker && /* @__PURE__ */ import_jsx_runtime.jsx("line", { x1: fpFbMarkerX, y1: 0, x2: fpFbMarkerX, y2: peqSvgH, stroke: "#EF4444", strokeWidth: 1.5, strokeDasharray: "3 2", className: "sf-v3d-fb-marker" }),
+																						/* @__PURE__ */ import_jsx_runtime.jsx("path", { d: peqSvgPath, fill: "none", stroke: fpSelStrip.peqEnabled ? "#10B981" : (fpSelStrip.hpf ? "#38BDF8" : "#475569"), strokeWidth: 1.7 }),
+																						peqBandsSafe.map((b, bi) => {
+																							const bx = v3dFreqToSvgX(b.freq || 1000, peqSvgW);
+																							const by = v3dClamp(peqSvgH * 0.5 - ((fpSelStrip.peqEnabled ? (Number(b.gain) || 0) : 0) / 18) * (peqSvgH * 0.5 - 2), 3, peqSvgH - 3);
+																							return /* @__PURE__ */ import_jsx_runtime.jsx("circle", { cx: bx, cy: by, r: bi === activePeqBandIdx ? 3.5 : 2.3, fill: fpSelStrip.peqEnabled ? V3D_PEQ_COLORS[bi] : "#475569", stroke: "#04070D", strokeWidth: 0.9 }, bi);
+																						})
+																					]
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "peq_in", ch: fpSelectedCh, enabled: !fpSelStrip.peqEnabled }),
+																					className: `px-1.5 py-1 rounded border text-[8px] font-bold shrink-0 ${fpSelStrip.peqEnabled ? "bg-[#0D281F] border-[#10B981] text-[#A7F3D0]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: fpSelStrip.peqEnabled ? "PEQ IN" : "PEQ BYP"
+																				})
+																			]
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex items-center gap-1",
+																			children: [
+																				peqBandsSafe.map((b, bi) => /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+																					type: "button",
+																					onClick: () => setFpSelectedPeqBand(bi),
+																					className: `flex-1 px-1 py-0.5 rounded border text-[7.5px] font-bold tabular-nums ${bi === activePeqBandIdx ? "bg-[#132236] text-[#E2E8F0]" : "bg-[#0B101A] border-[#1E2A3F] text-[#7D8DA6]"}`,
+																					style: bi === activePeqBandIdx ? { borderColor: V3D_PEQ_COLORS[bi] } : void 0,
+																					children: [fpPeqLabels[bi], " ", (Number(b.gain) || 0) >= 0 ? "+" : "", Number(b.gain || 0).toFixed(0)]
+																				}, bi)),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: -15,
+																					max: 15,
+																					step: 1,
+																					"aria-label": "PEQ Band Gain",
+																					value: Math.round(v3dClamp(Number(activePeqBand.gain) || 0, -15, 15)),
+																					onChange: (e) => dispatchFpControl({ control: "peq_gain", ch: fpSelectedCh, band: activePeqBandIdx, gain: Number(e.target.value) }),
+																					className: "sf-v3d-fp-range w-20"
+																				})
+																			]
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex items-center gap-1.5 text-[7.5px] text-[#94A3B8] tabular-nums",
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: "w-14", children: ["F ", v3dFmtHz(activePeqBand.freq || 1000)] }),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: 0,
+																					max: 100,
+																					step: 1,
+																					"aria-label": "PEQ Band Frequency",
+																					value: Math.round(v3dClamp((Math.log10(Math.max(20, Number(activePeqBand.freq) || 1000) / 20) / 3) * 100, 0, 100)),
+																					onChange: (e) => {
+																						const hz = Math.round(20 * Math.pow(1000, Number(e.target.value) / 100));
+																						dispatchFpControl({ control: "peq_freq", ch: fpSelectedCh, band: activePeqBandIdx, freq: hz });
+																					},
+																					className: "sf-v3d-fp-range flex-1"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: "w-10 text-right", children: ["Q ", Number(activePeqBand.q || 1.4).toFixed(1)] }),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: 0.5,
+																					max: 10,
+																					step: 0.1,
+																					"aria-label": "PEQ Band Q",
+																					value: v3dClamp(Number(activePeqBand.q) || 1.4, 0.5, 10),
+																					onChange: (e) => dispatchFpControl({ control: "peq_q", ch: fpSelectedCh, band: activePeqBandIdx, q: Number(e.target.value) }),
+																					className: "sf-v3d-fp-range w-14"
+																				})
+																			]
+																		})
+																	]
+																}),
+																fpScreenTab === "dyn" && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																	className: "flex flex-col gap-1 flex-1 justify-center text-[8px]",
+																	children: [
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex items-center gap-1.5",
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "gate_in", ch: fpSelectedCh, enabled: !fpSelStrip.gateEnabled }),
+																					className: `px-1.5 py-0.5 rounded border font-bold w-14 ${fpSelStrip.gateEnabled ? "bg-[#0D2436] border-[#38BDF8] text-[#7DD3FC]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: fpSelStrip.gateEnabled ? "GATE IN" : "GATE"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: "w-12 text-[#94A3B8] tabular-nums", children: [Math.round(fpSelStrip.gateThresh ?? -40), " dB"] }),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: -60,
+																					max: 0,
+																					step: 1,
+																					value: Math.round(v3dClamp(fpSelStrip.gateThresh ?? -40, -60, 0)),
+																					onChange: (e) => dispatchFpControl({ control: "gate_thresh", ch: fpSelectedCh, threshold: Number(e.target.value) }),
+																					className: "sf-v3d-fp-range flex-1"
+																				})
+																			]
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex items-center gap-1.5",
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "comp_in", ch: fpSelectedCh, enabled: !fpSelStrip.compEnabled }),
+																					className: `px-1.5 py-0.5 rounded border font-bold w-14 ${fpSelStrip.compEnabled ? "bg-[#2E2109] border-[#F59E0B] text-[#FDE68A]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: fpSelStrip.compEnabled ? "COMP IN" : "COMP"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: "w-12 text-[#FDE68A] tabular-nums", children: [Math.round(fpSelStrip.compThresh ?? 0), " dB"] }),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: -40,
+																					max: 0,
+																					step: 1,
+																					value: Math.round(v3dClamp(fpSelStrip.compThresh ?? 0, -40, 0)),
+																					onChange: (e) => dispatchFpControl({ control: "comp_thresh", ch: fpSelectedCh, threshold: Number(e.target.value) }),
+																					className: "sf-v3d-fp-range flex-1"
+																				})
+																			]
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex items-center gap-2",
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: "text-[#CBD5E1] tabular-nums", children: ["Ratio ", Number(fpSelStrip.compRatio ?? 2).toFixed(1), ":1"] }),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: 1,
+																					max: 20,
+																					step: 0.5,
+																					value: v3dClamp(Number(fpSelStrip.compRatio ?? 2), 1, 20),
+																					onChange: (e) => dispatchFpControl({ control: "comp_ratio", ch: fpSelectedCh, ratio: Number(e.target.value) }),
+																					className: "sf-v3d-fp-range w-16"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: "text-[#CBD5E1] tabular-nums", children: ["Mkup +", Math.round(fpSelStrip.compMakeupDb ?? 0), "dB"] }),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: 0,
+																					max: 18,
+																					step: 1,
+																					value: Math.round(v3dClamp(fpSelStrip.compMakeupDb ?? 0, 0, 18)),
+																					onChange: (e) => dispatchFpControl({ control: "comp_makeup", ch: fpSelectedCh, makeupDb: Number(e.target.value) }),
+																					className: "sf-v3d-fp-range w-14"
+																				})
+																			]
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex items-center gap-1.5",
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsx("span", { className: "text-[#F59E0B] font-bold w-5", children: "GR" }),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																					className: "flex-1 h-2 bg-[#0A101B] border border-[#1E2A3F] rounded-sm overflow-hidden flex justify-end",
+																					children: /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																						style: {
+																							width: `${v3dClamp((Math.abs(fpSelGrDb) / 18) * 100, 0, 100)}%`,
+																							background: "linear-gradient(90deg,#EF4444,#F59E0B)",
+																							transition: "width 80ms linear"
+																						}
+																					})
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: "text-[#FDE68A] tabular-nums w-9 text-right", children: [Math.abs(fpSelGrDb).toFixed(1), "dB"] })
+																			]
+																		})
+																	]
+																}),
+																fpScreenTab === "sends" && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																	className: "flex flex-col gap-1 flex-1 justify-center text-[8px]",
+																	children: [
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex items-center gap-2",
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "lr_assign", ch: fpSelectedCh, value: fpSelStrip.lrAssign === false }),
+																					className: `px-1.5 py-0.5 rounded border font-bold ${fpSelStrip.lrAssign !== false ? "bg-[#0D2436] border-[#22A7F0] text-[#7DD3FC]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: fpSelStrip.lrAssign !== false ? "LR ON" : "LR OFF"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: "text-[#CBD5E1] tabular-nums w-12", children: ["PAN ", Math.round(fpSelStrip.pan ?? 0)] }),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: -100,
+																					max: 100,
+																					step: 1,
+																					value: Math.round(v3dClamp(fpSelStrip.pan ?? 0, -100, 100)),
+																					onChange: (e) => dispatchFpControl({ control: "pan", ch: fpSelectedCh, pan: Number(e.target.value) }),
+																					className: "sf-v3d-fp-range flex-1"
+																				})
+																			]
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																			className: "grid grid-cols-2 gap-x-2 gap-y-0.5",
+																			children: ["M1", "M2", "FX1", "MTX1"].map((bk) => {
+																				const val = Number((fpSelStrip.sends && fpSelStrip.sends[bk]) ?? -60);
+																				const isPre = Boolean(fpSelStrip.mixPrePost && fpSelStrip.mixPrePost[bk]);
+																				return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																					className: "flex items-center gap-1",
+																					children: [
+																						/* @__PURE__ */ import_jsx_runtime.jsx("span", { className: "w-7 text-[#CBD5E1] font-bold", children: bk }),
+																						/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																							type: "range",
+																							min: -60,
+																							max: 10,
+																							step: 1,
+																							value: Math.round(v3dClamp(val, -60, 10)),
+																							onChange: (e) => dispatchFpControl({ control: "send", ch: fpSelectedCh, bus: bk, db: Number(e.target.value) }),
+																							className: "sf-v3d-fp-range flex-1"
+																						}),
+																						/* @__PURE__ */ import_jsx_runtime.jsx("span", { className: "w-5 text-right text-[#7DD3FC] tabular-nums", children: fpFmtDb(val) }),
+																						/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																							type: "button",
+																							onClick: () => dispatchFpControl({ control: "mix_pre_post", ch: fpSelectedCh, bus: bk, pre: !isPre }),
+																							className: `px-1 rounded border text-[7px] font-bold ${isPre ? "bg-[#0D281F] border-[#10B981] text-[#A7F3D0]" : "bg-[#2E2109] border-[#F59E0B] text-[#FDE68A]"}`,
+																							children: isPre ? "PRE" : "POST"
+																						})
+																					]
+																				}, bk);
+																			})
 																		})
 																	]
 																})
 															]
-														}, ch);
-													}),
-													/* @__PURE__ */ (() => {
-														const busFaderVal = typeof fpBusMaster.fader === "number" ? fpBusMaster.fader : 0;
-														const busFaderPct = v3dClamp(((busFaderVal + 60) / 70) * 100, 0, 100);
-														return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-															"data-testid": "venue-fp-bus-master",
-															onClick: () => handleFpSelectBus(fpBusKey),
-															className: `sf-v3d-fp-strip ${isBusTarget ? "is-selected" : ""}`,
-															style: { borderColor: isBusTarget ? "#22A7F0" : "#334155" },
-															children: [
-																/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																	className: "w-full text-center text-[9px] text-[#FDE68A] font-bold truncate",
-																	title: fpBusLabel,
-																	children: fpBusKey
-																}),
-																/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																	className: "flex items-center justify-center h-10",
-																	children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-																		className: "w-3 h-full bg-[#07090E] border border-[#2B3548] rounded-sm relative overflow-hidden cursor-ns-resize",
-																		onClick: (e) => {
-																			e.stopPropagation();
-																			const rect = e.currentTarget.getBoundingClientRect();
-																			const ratio = v3dClamp(1 - (e.clientY - rect.top) / Math.max(1, rect.height), 0, 1);
-																			const nextDb = Math.round(-60 + ratio * 70);
-																			dispatchFpControl({ control: "bus_fader", bus: fpBusKey, db: nextDb });
-																		},
-																		children: [
-																			/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																				className: "absolute left-0 right-0 bottom-0 bg-[#F59E0B]/40",
-																				style: { height: `${busFaderPct}%` }
-																			}),
-																			/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																				className: "absolute left-0 right-0 h-1 bg-[#FDE68A] rounded-sm",
-																				style: { bottom: `calc(${busFaderPct}% - 2px)` }
-																			})
-																		]
-																	})
-																}),
-																/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																	className: "text-[9px] text-[#FDE68A] tabular-nums",
-																	children: fpFmtDb(busFaderVal)
-																}),
-																/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-																	type: "button",
-																	onClick: (e) => {
-																		e.stopPropagation();
-																		dispatchFpControl({ control: "bus_mute", bus: fpBusKey, mute: !fpBusMaster.mute });
-																	},
-																	className: `w-full py-0.5 rounded text-[8px] font-bold border ${fpBusMaster.mute ? "bg-[#7F1D1D] border-[#EF4444] text-[#FECACA]" : "bg-[#111622] border-[#263044] text-[#64748B]"}`,
-																	children: "M"
-																})
-															]
-														});
-													})()
+														}))
 												]
-											}),
-											/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-												"data-testid": "venue-fp-processing-rect",
-												className: "sf-v3d-fp-proc-rect",
-												children: isBusTarget
-													? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, {
-														children: [
-															/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-																className: "text-[#FDE68A] font-semibold",
-																children: ["BUS ", fpBusKey, fpBusLabel && fpBusLabel !== fpBusKey ? ` · ${fpBusLabel}` : ""]
-															}),
-															/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-																className: "tabular-nums text-[#7DD3FC]",
-																children: ["MASTER ", fpFmtDb(fpBusMaster.fader), " dB"]
-															}),
-															/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-																type: "button",
-																onClick: () => dispatchFpControl({ control: "bus_mute", bus: fpBusKey, mute: !fpBusMaster.mute }),
-																className: `px-1.5 py-0.5 rounded border text-[9px] font-bold ${fpBusMaster.mute ? "bg-[#7F1D1D] border-[#EF4444] text-[#FECACA]" : "bg-[#131924] border-[#263044] text-[#94A3B8]"}`,
-																children: fpBusMaster.mute ? "MUTED" : "MUTE"
-															}),
-															/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-																className: fpBusMaster.delayEnabled ? "text-[#BAE6FD]" : "text-[#64748B]",
-																children: fpBusMaster.delayEnabled ? `DELAY ${Math.round(fpBusMaster.delayMs ?? 0)} ms` : "DELAY OFF"
-															}),
-															/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-																className: fpBusGeqCuts.length > 0 ? "text-[#A7F3D0]" : "text-[#64748B]",
-																children: ["GEQ ", fpBusGeqCuts.length > 0 ? fpBusGeqCuts.join(" ") : "FLAT"]
-															})
-														]
-													})
-													: (fpSelStrip && /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, {
-														children: [
-															/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-																className: "text-[#7DD3FC] font-semibold",
-																children: ["CH ", String(fpSelectedCh + 1).padStart(2, "0"), fpSelStrip.name ? ` · ${fpSelStrip.name}` : ""]
-															}),
-															/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-																className: "flex items-center gap-1",
-																children: [
-																	"GAIN ",
-																	/* @__PURE__ */ import_jsx_runtime.jsxs("strong", {
-																		className: "text-[#E8EDF5]",
-																		children: ["+", Math.round(fpSelStrip.gain ?? 28), "dB"]
-																	}),
-																	/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-																		type: "button",
-																		onClick: () => dispatchFpControl({ control: "phantom", ch: fpSelectedCh, value: !fpSelStrip.phantom }),
-																		className: `px-1 rounded border text-[9px] ${fpSelStrip.phantom ? "bg-[#7F1D1D] border-[#EF4444] text-[#FECACA]" : "bg-[#131924] border-[#263044] text-[#64748B]"}`,
-																		children: "+48V"
-																	}),
-																	/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-																		type: "button",
-																		onClick: () => dispatchFpControl({ control: "pad", ch: fpSelectedCh, value: !fpSelStrip.pad }),
-																		className: `px-1 rounded border text-[9px] ${fpSelStrip.pad ? "bg-[#2E2109] border-[#F59E0B] text-[#FDE68A]" : "bg-[#131924] border-[#263044] text-[#64748B]"}`,
-																		children: "PAD"
-																	})
-																]
-															}),
-															/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-																type: "button",
-																onClick: () => dispatchFpControl({ control: "hpf_in", ch: fpSelectedCh, value: !fpSelStrip.hpf }),
-																className: `px-1.5 py-0.5 rounded border text-[9px] ${fpSelStrip.hpf ? "bg-[#0D2436] border-[#22A7F0] text-[#BAE6FD]" : "bg-[#131924] border-[#263044] text-[#64748B]"}`,
-																children: fpSelStrip.hpf ? `HPF ${Math.round(fpSelStrip.hpfHz ?? 80)}Hz` : "HPF OFF"
-															}),
-															/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-																className: `inline-flex items-center gap-1.5 ${fpSelStrip.peqEnabled ? "text-[#A7F3D0]" : "text-[#64748B]"}`,
-																children: [
-																	/* @__PURE__ */ import_jsx_runtime.jsxs("svg", {
-																		width: 60,
-																		height: 20,
-																		viewBox: "0 0 60 20",
-																		className: "bg-[#07090E] border border-[#1E2738] rounded-sm",
-																		children: [
-																			/* @__PURE__ */ import_jsx_runtime.jsx("line", { x1: 2, y1: 10, x2: 58, y2: 10, stroke: "#243044", strokeWidth: 1 }),
-																			/* @__PURE__ */ import_jsx_runtime.jsx("path", { d: peqMiniPath, fill: "none", stroke: fpSelStrip.peqEnabled ? "#10B981" : "#475569", strokeWidth: 1.5 })
-																		]
-																	}),
-																	"PEQ ",
-																	fpSelStrip.peqEnabled && Array.isArray(fpSelStrip.peqBands)
-																		? fpSelStrip.peqBands.map((b, bi) => `B${bi + 1}:${b.gain >= 0 ? "+" : ""}${Number(b.gain || 0).toFixed(0)}`).join(" ")
-																		: "BYP"
-																]
-															}),
-															/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-																className: fpSelStrip.compEnabled ? "text-[#FDE68A]" : "text-[#64748B]",
-																children: fpSelStrip.compEnabled
-																	? `COMP ${fpSelStrip.compRatio ?? 2}:1 GR ${Math.abs(fpSelGrDb).toFixed(1)}dB`
-																	: "COMP OFF"
-															}),
-															/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-																className: "text-[#CBD5E1] tabular-nums",
-																children: [
-																	"M1 ",
-																	fpFmtDb(fpSelStrip.sends && fpSelStrip.sends.M1),
-																	" · FX1 ",
-																	fpFmtDb(fpSelStrip.sends && fpSelStrip.sends.FX1)
-																]
-															})
-														]
-													}))
 											})
 										]
 									})

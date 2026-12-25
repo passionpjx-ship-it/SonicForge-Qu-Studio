@@ -116,6 +116,19 @@ QU_NAME_QUERY_CH_BYTES: List[int] = (
     + [0x40, 0x41, 0x42, 0x08, 0x09, 0x0A, 0x0B, 0x10, 0x11, 0x12, 0x13]
 )
 
+QU_SOFTKEY_ACTIONS: Dict[int, str] = {
+    1: "go_next",
+    2: "next_phase",
+    3: "prev_cue",
+    4: "toggle_pause",
+    5: "check_next",
+    6: "toggle_ptt",
+    7: "cycle_pov",
+    8: "toggle_pafl",
+    9: "apply_placement",
+    10: "toggle_fullscreen",
+}
+
 MIX_BUS_KEYS: List[str] = [
     "LR", "M1", "M2", "M3", "M4", "M5_6", "M7_8", "M9_10",
     "FX1", "FX2", "FX3", "FX4", "GRP1", "GRP2", "MTX1", "MTX2",
@@ -979,7 +992,9 @@ class QuMidiStreamParser:
                     daw_res = self._handle_daw_strip_msg(st, d1, d2, ch)
                     if daw_res:
                         out.append(daw_res)
-                    continue
+                        continue
+                    if self.filter_midi_channel is not None or self._is_daw_strip_msg_range(st, d1, ch):
+                        continue
                 if self.filter_midi_channel is not None and ch != self.filter_midi_channel:
                     continue
                 res = self._handle_msg(st, d1, d2, ch)
@@ -1037,6 +1052,21 @@ class QuMidiStreamParser:
             return {"control": "sysex_meters_toggle", "midiCh": midi_ch, "enabled": buf[10] >= 1}
         return None
 
+    def _is_daw_strip_msg_range(self, st: int, d1: int, ch: int) -> bool:
+        hi = st & 0xF0
+        st_c = self._ch_state[ch]
+        if hi == 0x90:
+            note = d1 & 0x7F
+            return (
+                0x00 <= note <= 0x17
+                or 0x20 <= note <= 0x37
+                or 0x40 <= note <= 0x57
+                or 0x60 <= note <= 0x69
+            )
+        if hi == 0xB0:
+            return st_c["nrpn_msb"] < 0 and st_c["nrpn_lsb"] < 0 and 0x00 <= d1 <= 0x17
+        return False
+
     def _handle_daw_strip_msg(self, st: int, d1: int, d2: int, ch: int) -> Optional[Tuple[Dict[str, Any], List[int]]]:
         hi = st & 0xF0
         st_c = self._ch_state[ch]
@@ -1054,6 +1084,11 @@ class QuMidiStreamParser:
                 return None
             if 0x40 <= note <= 0x57:
                 return ({"control": "pafl", "ch": note - 0x40, "value": d2 >= 0x40, "source": "daw_strip"}, [st, d1, d2])
+            if 0x60 <= note <= 0x69:
+                if d2 >= 0x40:
+                    key = (note - 0x60) + 1
+                    return ({"control": "softkey", "key": key, "action": QU_SOFTKEY_ACTIONS[key], "source": "daw_strip"}, [st, d1, d2])
+                return None
             return None
         if hi == 0xB0 and st_c["nrpn_msb"] < 0 and st_c["nrpn_lsb"] < 0 and 0x00 <= d1 <= 0x17:
             return ({"control": "fader", "ch": d1, "db": qu7_to_db(d2), "raw7": d2, "source": "daw_strip"}, [st, d1, d2])
@@ -1816,8 +1851,18 @@ class Qu24BridgeV2:
         self._last_sync_frame_mono = 0.0
         self._last_meters_broadcast = 0.0
 
-        self.parser = QuMidiStreamParser(family, None if (auto_midi_channel or rx_omni) else self.config["midiChannel"])
-        self.virtual_in_parser = QuMidiStreamParser(family, None if rx_omni else self.config["midiChannel"])
+        self.parser = QuMidiStreamParser(
+            family,
+            None if (auto_midi_channel or rx_omni) else self.config["midiChannel"],
+            accept_daw_strips=True,
+            known_qu_midi_ch=self.config["midiChannel"],
+        )
+        self.virtual_in_parser = QuMidiStreamParser(
+            family,
+            None if rx_omni else self.config["midiChannel"],
+            accept_daw_strips=True,
+            known_qu_midi_ch=self.config["midiChannel"],
+        )
         self.ws_clients: Set[asyncio.StreamWriter] = set()
         self.tx_packets = 0
         self.rx_packets = 0
@@ -2059,8 +2104,8 @@ class Qu24BridgeV2:
         self.parser.set_config(
             self.config["family"],
             None if (self.config["autoMidiChannel"] or self.config["rxOmni"]) else self.config["midiChannel"],
-            accept_daw_strips=not self.config["autoMidiChannel"],
-            known_qu_midi_ch=None if self.config["autoMidiChannel"] else self.config["midiChannel"],
+            accept_daw_strips=True,
+            known_qu_midi_ch=self.config["midiChannel"],
         )
         await self.broadcast(self._status_payload(f"Connecting to Allen & Heath Qu at {target_ip}:{target_port}...", connected=False))
 
@@ -2290,6 +2335,12 @@ class Qu24BridgeV2:
                                 f"Locked to {ev['model']} V{ev['version']} on MIDI Ch {det_ch + 1} — syncing full desk state...",
                             )
                         else:
+                            self.parser.set_config(
+                                self.config["family"],
+                                self.parser.filter_midi_channel,
+                                accept_daw_strips=True,
+                                known_qu_midi_ch=det_ch,
+                            )
                             await self.broadcast(self._status_payload(
                                 f"Detected {ev['model']} V{ev['version']} (desk Ch {det_ch + 1}) — syncing...",
                                 connected=True,
@@ -2416,9 +2467,10 @@ class Qu24BridgeV2:
             else:
                 rx_filter = None if self.config["rxOmni"] else self.config["midiChannel"]
                 self.parser.set_config(
-                    self.config["family"], rx_filter,
-                    accept_daw_strips=not self.config["rxOmni"],
-                    known_qu_midi_ch=self.config["midiChannel"] if not self.config["rxOmni"] else None,
+                    self.config["family"],
+                    rx_filter,
+                    accept_daw_strips=True,
+                    known_qu_midi_ch=self.config["midiChannel"],
                 )
             await self.broadcast(self._status_payload(
                 f"Bridge v2 configured: {self.config['mode']} · {self.config['family']} · TX Ch {self.config['midiChannel'] + 1}"
@@ -2455,7 +2507,12 @@ class Qu24BridgeV2:
             ev = pkt["event"]
             apply_event_to_snapshot(self.virtual_desk, ev)
             wire = encode_qu_control(ev, self.config["midiChannel"], self.config["family"], desk_state=self.virtual_desk)
-            for dev, _ in QuMidiStreamParser(self.config["family"], None).feed(wire):
+            for dev, _ in QuMidiStreamParser(
+                self.config["family"],
+                None,
+                accept_daw_strips=True,
+                known_qu_midi_ch=self.config["midiChannel"],
+            ).feed(wire):
                 self.rx_packets += 1
                 await self.broadcast({
                     "type": "qu_rx", "event": dev, "bytes": wire,

@@ -172,13 +172,16 @@ function computeAcoustics(params) {
 	const effectiveGeqCuts = m1GeqCuts ?? busMasters?.M1?.geqCuts ?? geqCuts ?? {};
 	const geqCutDb = effectiveGeqCuts[feedbackHz] ?? 0;
 	const peqAtRingDb = vox ? computeStripEqAtHz(vox, feedbackHz) : 0;
+	const preampGainDb = (vox && typeof vox.gain === "number" && Number.isFinite(vox.gain)) ? vox.gain : 28;
+	const padDb = (vox && vox.pad) ? 20 : 0;
+	const preampFactor = Math.pow(10, (preampGainDb - 28 - padDb) / 20);
 	const totalEqRelief = Math.pow(10, (geqCutDb + peqAtRingDb) / 26);
 	const m1Master = busMasters.M1 ?? { fader: 0, mute: false, pafl: false };
 	const m1Trim = m1Master.mute ? 0.02 : Math.pow(10, m1Master.fader / 32);
 	const drillBoost = ringDrillActive ? 1.55 : 1;
 	const sendM1 = vox?.sends?.M1 ?? -20;
 	const sendNorm = Math.max(0, (sendM1 + 60) / 70) * m1Trim * drillBoost;
-	const loopGain = !vox || vox.mute ? 0.04 : Math.min(1.45, sendNorm * patFactor * wedgeFactor * totalEqRelief * (1 + rt60 * 0.14));
+	const loopGain = !vox || vox.mute ? 0.04 : Math.min(1.45, Math.max(0.01, sendNorm * preampFactor * patFactor * wedgeFactor * totalEqRelief * (1 + rt60 * 0.14)));
 	const gbfDb = (1 - loopGain) * 16;
 	const lrMaster = busMasters.LR ?? { fader: 0, mute: false, pafl: false };
 	const fohSpl = lrMaster.mute ? 54 : Math.round(92 + lrMaster.fader * 0.7);

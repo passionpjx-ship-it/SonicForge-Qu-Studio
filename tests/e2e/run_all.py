@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-SonicForge Qu Studio v2.9 — Comprehensive Headless Chromium + WebAudio E2E Suite.
+SonicForge Qu Studio v3.0 — Comprehensive Headless Chromium + WebAudio E2E Suite.
 
 Runs against an isolated server instance spawned on an ephemeral TCP port with a
 temporary --data-dir and scratch TMPDIR so running daemons on ports 3000 / 51325
@@ -18,8 +18,9 @@ Checks:
   9. v2.4/v2.6 Show Templates, Text-Based RPG Narrator/Phases/Objective Popups/PTT & Live Event Immersion
  10. Zero console errors / page errors / local HTTP >= 400 errors across the entire session
  11. v2.5 Gain Staging, PAFL Room-Bypass, Venue3D Mini Console & Show Builder/Stems/Scenarios
- 12. v2.8 6-Step Flow Wizard, 3D Drag & Drop, Fullscreen Show Lock, SoftKey Phase Control, FP Processing Rect & 1.45x Gain
+ 12. v2.8 6-Step Flow Wizard, 3D Drag & Drop, Fullscreen Show Lock, SoftKey Phase Control, FP Processing Rect & 1:1 dB Gain
  13. v2.9 Procedural Show & Scenario Generator (Show tab & 3D Venue HUD)
+ 14. v3.0 Preamp Gain/Wall-Reflection Feedback Physics, Side-by-Side FP Qu-24 Mini Mixer Screen, Auto-Select & DAW Strip SEL
 """
 
 from __future__ import annotations
@@ -2456,18 +2457,22 @@ def check_12_v28_wave15(page: Any) -> Dict[str, Any]:
         f"Expected M1 (-6) in venue-fp-bus-master, got {bus_master_txt!r}"
     )
 
-    # (d) Gain Sensitivity (1.45x dB curve: gain=40 -> > 7.0)
-    gain40 = page.evaluate("() => window.SF.engineHelpers.computePreampGainLin({ gain: 40 })")
-    gain28 = page.evaluate("() => window.SF.engineHelpers.computePreampGainLin({ gain: 28 })")
-    assert gain40 > 7.0, f"Expected computePreampGainLin({{gain: 40}}) > 7.0, got {gain40}"
-    assert abs(gain28 - 1.0) < 1e-6, f"Expected computePreampGainLin({{gain: 28}}) === 1.0, got {gain28}"
+    # (d) Real-world 1:1 dB preamp gain & -20 dB pad physics
+    gain28 = page.evaluate("() => window.SF.engineHelpers.computePreampGainLin({ gain: 28, pad: false })")
+    gain40 = page.evaluate("() => window.SF.engineHelpers.computePreampGainLin({ gain: 40, pad: false })")
+    gain_pad = page.evaluate("() => window.SF.engineHelpers.computePreampGainLin({ gain: 28, pad: true })")
+    assert abs(gain28 - 1.0) < 1e-6, f"Expected computePreampGainLin({{gain: 28, pad: false}}) === 1.0, got {gain28}"
+    assert 3.9 < gain40 < 4.05, f"Expected computePreampGainLin({{gain: 40, pad: false}}) in (3.9, 4.05) (~+12 dB = 3.981), got {gain40}"
+    assert 0.099 < gain_pad < 0.101, f"Expected computePreampGainLin({{gain: 28, pad: true}}) in (0.099, 0.101) (-20 dB = 0.10), got {gain_pad}"
 
     return {
         "flowStepsVerified": 6,
         "phasesAdvanced": phases_seen,
         "chProcPreview": ch_proc_txt[:48],
         "busProcPreview": bus_proc_txt[:48],
+        "preampGain28": round(float(gain28), 6),
         "preampGain40": round(float(gain40), 3),
+        "preampGainPad": round(float(gain_pad), 4),
     }
 
 
@@ -2600,6 +2605,191 @@ def check_13_v29_procedural(page: Any) -> Dict[str, Any]:
     }
 
 
+def check_14_v30_gain_feedback_fp_screen(page: Any, errors: ErrorCollector, dialogs: List[str]) -> Dict[str, Any]:
+    # 1. Ensure we are in tab-venue and click FOH First-Person POV
+    page.evaluate("() => window.scrollTo(0, 0)")
+    page.locator('[data-testid="tab-venue"]').click()
+    page.locator('[data-testid="panel-venue"]').wait_for(state="visible", timeout=8000)
+    page.locator('[data-testid="panel-venue"]').get_by_role("button", name="FOH", exact=True).click()
+    page.wait_for_timeout(200)
+
+    # Ensure a channel (not a bus left selected from Check 12) is active so channel processing & PEQ SVG render
+    page.locator('[data-testid="venue-fp-sel-0"]').wait_for(state="visible", timeout=5000)
+    page.locator('[data-testid="venue-fp-sel-0"]').click()
+    page.wait_for_timeout(150)
+
+    # 2. Assert key FP mini console elements are visible
+    for tid in (
+        "venue-fp-console",
+        "venue-fp-fader-bank",
+        "venue-fp-processing-rect",
+        "venue-fp-sel-0",
+        "venue-fp-sel-3",
+        "venue-fp-bus-sel",
+        "venue-fp-peq-svg",
+        "venue-fp-gbf-badge",
+    ):
+        page.locator(f'[data-testid="{tid}"]').wait_for(state="visible", timeout=5000)
+
+    # 3. Verify side-by-side layout (fader bank sits to the left of virtual processing screen)
+    fader_bank_box = page.locator('[data-testid="venue-fp-fader-bank"]').bounding_box()
+    proc_rect_box = page.locator('[data-testid="venue-fp-processing-rect"]').bounding_box()
+    assert fader_bank_box is not None and proc_rect_box is not None, (
+        f"Missing bounding boxes: fader_bank={fader_bank_box}, proc_rect={proc_rect_box}"
+    )
+    assert fader_bank_box["x"] < proc_rect_box["x"], (
+        f"Expected side-by-side layout with fader bank left of processing screen: "
+        f"fader_bank={fader_bank_box}, proc_rect={proc_rect_box}"
+    )
+
+    # 4. Select CH 04 via SEL button and cycle screen tabs cleanly (PEQ -> Overview)
+    proc_rect = page.locator('[data-testid="venue-fp-processing-rect"]')
+    page.locator('[data-testid="venue-fp-sel-3"]').click()
+    page.wait_for_timeout(150)
+    ch4_txt = (proc_rect.inner_text() or "").strip()
+    assert "CH 04" in ch4_txt, f"Expected 'CH 04' in venue-fp-processing-rect after clicking sel-3, got {ch4_txt!r}"
+
+    page.locator('[data-testid="venue-fp-screen-tab-peq"]').click()
+    page.locator('[data-testid="venue-fp-peq-svg"]').wait_for(state="visible", timeout=5000)
+    page.locator('[data-testid="venue-fp-screen-tab-overview"]').click()
+    page.locator('[data-testid="venue-fp-peq-svg"]').wait_for(state="visible", timeout=5000)
+
+    # 5. Any-control auto-selection (PAFL, Fader, Mute)
+    page.evaluate('() => window.SF.applyControl({ control: "pafl", ch: 1, value: true }, "ui")')
+    page.wait_for_timeout(150)
+    pafl_txt = (proc_rect.inner_text() or "").strip()
+    assert "CH 02" in pafl_txt, f"Expected 'CH 02' after pafl ch=1, got {pafl_txt!r}"
+    page.evaluate('() => window.SF.applyControl({ control: "pafl", ch: 1, value: false }, "ui")')
+    page.wait_for_timeout(100)
+
+    page.evaluate('() => window.SF.applyControl({ control: "fader", ch: 2, db: -3 }, "ui")')
+    page.wait_for_timeout(150)
+    fader_txt = (proc_rect.inner_text() or "").strip()
+    strip2_txt = (page.locator('[data-testid="venue-fp-strip-2"]').inner_text() or "").strip()
+    assert "CH 03" in fader_txt, f"Expected 'CH 03' after fader ch=2, got {fader_txt!r}"
+    assert "-3" in strip2_txt, f"Expected '-3' in venue-fp-strip-2 after fader ch=2 db=-3, got {strip2_txt!r}"
+
+    page.evaluate('() => window.SF.applyControl({ control: "mute", ch: 4, mute: true }, "ui")')
+    page.wait_for_timeout(150)
+    mute_txt = (proc_rect.inner_text() or "").strip()
+    assert "CH 05" in mute_txt, f"Expected 'CH 05' after mute ch=4, got {mute_txt!r}"
+
+    # Read live GBF badge text as a sanity check
+    gbf_badge_txt = (page.locator('[data-testid="venue-fp-gbf-badge"]').inner_text() or "").strip()
+    assert len(gbf_badge_txt) > 0, "Expected non-empty venue-fp-gbf-badge text"
+
+    # 6. Preamp Gain -> Wall-Reflection Feedback Loop (pure computeAcousticsV2 evaluation using real concrete_bare material)
+    fb_res = page.evaluate(
+        """() => {
+            const A = window.SF.acoustics;
+            const room = {
+                ...A.ROOM_PRESETS.club,
+                surfaces: {
+                    floor: "concrete_bare",
+                    ceiling: "concrete_bare",
+                    front: "concrete_bare",
+                    back: "concrete_bare",
+                    left: "concrete_bare",
+                    right: "concrete_bare",
+                },
+            };
+            const makeStrips = (gain, pad) => Array.from({ length: 24 }, (_, i) => {
+                if (i === 3) {
+                    return {
+                        id: 3,
+                        name: "CH 04",
+                        mute: false,
+                        fader: 0,
+                        gain,
+                        pad,
+                        lrAssign: true,
+                        sends: { M1: -10 },
+                        mixAssigns: { M1: true },
+                        mixPrePost: { M1: true },
+                        hpf: false,
+                        peqEnabled: false,
+                        peqBands: [],
+                    };
+                }
+                return {
+                    id: i,
+                    name: `CH ${i + 1}`,
+                    mute: true,
+                    fader: -60,
+                    gain: 28,
+                    pad: false,
+                    lrAssign: true,
+                    sends: { M1: -60 },
+                    mixAssigns: { M1: true },
+                    mixPrePost: { M1: true },
+                };
+            });
+            const busMasters = {
+                LR: { mute: false, fader: 0, geqEnabled: false, geqCuts: {} },
+                M1: { mute: false, fader: 0, geqEnabled: false, geqCuts: {} },
+            };
+            const evalAt = (gain, pad) => {
+                const strips = makeStrips(gain, pad);
+                const scene = A.createDefaultAcousticScene(room, strips);
+                const m = A.computeAcousticsV2({ scene, strips, busMasters, ringDrillActive: false });
+                return {
+                    gbfDb: m.gbfDb,
+                    worstLoopDb: m.feedbackMatrix.worstLoopDb,
+                    ringAlert: m.ringAlert,
+                    wallReflectionSharePct: m.wallReflectionSharePct,
+                    worstFeedbackHz: m.worstFeedbackHz,
+                };
+            };
+            return {
+                m24: evalAt(24, false),
+                m52: evalAt(52, false),
+                mPad: evalAt(52, true),
+            };
+        }"""
+    )
+    m24, m52, m_pad = fb_res["m24"], fb_res["m52"], fb_res["mPad"]
+    assert m52["gbfDb"] < m24["gbfDb"] - 15, (
+        f"Expected gain=52 GBF ({m52['gbfDb']}) < gain=24 GBF ({m24['gbfDb']}) - 15"
+    )
+    assert m52["ringAlert"] is True, f"Expected ringAlert=true at gain=52 in bare-concrete room, got {m52}"
+    assert m52["wallReflectionSharePct"] > 0, (
+        f"Expected wallReflectionSharePct > 0 in bare-concrete room, got {m52}"
+    )
+    assert m_pad["gbfDb"] > m52["gbfDb"] + 15, (
+        f"Expected pad=true GBF ({m_pad['gbfDb']}) > unpadded gain=52 GBF ({m52['gbfDb']}) + 15"
+    )
+    assert abs((m52["worstLoopDb"] - m24["worstLoopDb"]) - 28.0) < 0.2, (
+        f"Expected +28 dB worstLoopDb jump (24->52), got {m24['worstLoopDb']} -> {m52['worstLoopDb']}"
+    )
+    assert abs((m52["worstLoopDb"] - m_pad["worstLoopDb"]) - 20.0) < 0.2, (
+        f"Expected -20 dB worstLoopDb drop with pad, got {m52['worstLoopDb']} -> {m_pad['worstLoopDb']}"
+    )
+
+    # 7. Python QuMidiStreamParser decodes Qu-24 Custom Layer DAW Strip SEL (channel N+1, Note On 0x23)
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("sonicforge_qu_desktop_e2e_v30", str(SERVER_SCRIPT))
+    assert spec is not None and spec.loader is not None
+    desk_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(desk_mod)
+    daw_parser = desk_mod.QuMidiStreamParser("classic", 0, accept_daw_strips=True, known_qu_midi_ch=0)
+    daw_events = daw_parser.feed(bytes([0x91, 0x23, 0x7F]))
+    assert any(
+        ev.get("control") == "sel" and ev.get("ch") == 3 and ev.get("source") == "daw_strip"
+        for ev, _ in daw_events
+    ), f"Expected DAW strip SEL ch=3 source='daw_strip', got {daw_events}"
+
+    # 8. Confirm zero console/page/local-HTTP errors and zero dialogs so far
+    errors.assert_clean()
+    assert len(dialogs) == 0, f"Unexpected dialogs in Check 14: {dialogs}"
+
+    return {
+        "sideBySide": {"faderBankX": round(fader_bank_box["x"], 1), "procRectX": round(proc_rect_box["x"], 1)},
+        "gbfBadge": gbf_badge_txt,
+        "feedbackLoop": fb_res,
+        "dawSelDecoded": True,
+    }
+
+
 def main() -> int:
     scratch_tmp = Path(tempfile.mkdtemp(prefix="sf_e2e_tmp_"))
     data_dir = Path(tempfile.mkdtemp(prefix="sf_e2e_data_"))
@@ -2692,10 +2882,13 @@ def main() -> int:
                 print(f"[PASS] Check 11 — v2.5 Gain/PAFL, Venue3D Mini Console & Show Builder/Stems/Scenarios: {results['check11_v25_wave9']}")
 
                 results["check12_v28_wave15"] = check_12_v28_wave15(page)
-                print(f"[PASS] Check 12 — v2.8 Flow Wizard, 3D Drag/Fullscreen/SoftKeys, FP Proc Rect & 1.45x Gain: {results['check12_v28_wave15']}")
+                print(f"[PASS] Check 12 — v2.8 Flow Wizard, 3D Drag/Fullscreen/SoftKeys, FP Proc Rect & 1:1 dB Gain: {results['check12_v28_wave15']}")
 
                 results["check13_v29_procedural"] = check_13_v29_procedural(page)
                 print(f"[PASS] Check 13 — v2.9 Procedural Show & Scenario Generator: {results['check13_v29_procedural']}")
+
+                results["check14_v30_gain_feedback_fp_screen"] = check_14_v30_gain_feedback_fp_screen(page, errors, dialogs)
+                print(f"[PASS] Check 14 — v3.0 Preamp Gain/Wall-Reflection Feedback, FP Qu-24 Screen & DAW SEL: {results['check14_v30_gain_feedback_fp_screen']}")
 
                 errors.assert_clean()
                 results["check10_zero_errors"] = {
@@ -2713,7 +2906,7 @@ def main() -> int:
             finally:
                 browser.close()
 
-        print("[ALL PASS] 13/13 E2E checks passed.")
+        print("[ALL PASS] 14/14 E2E checks passed.")
         return 0
     except Exception as exc:
         import traceback

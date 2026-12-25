@@ -1,4 +1,4 @@
-SonicForge Qu Studio v2.9 — Standalone Local Desktop Application
+SonicForge Qu Studio v3.0 — Standalone Local Desktop Application
 ================================================================
 
 Everything you need to run SonicForge Qu Studio offline on your computer and
@@ -51,6 +51,38 @@ The Allen & Heath Qu-16/24/32/Pac/SB accepts ONLY ONE TCP MIDI connection at a
 time on port 51325. Close Qu-Pad, Mixing Station, or A&H MIDI Control before
 connecting. If SonicForge reports "contention" (closed in <0.75s with 0 MIDI
 bytes), another app is holding the mixer's TCP port.
+
+What's New in SonicForge Qu Studio v3.0
+---------------------------------------
+1. Real-World Preamp Gain & 3-Path Wall-Reflection Feedback Solver
+   - Implements Yamaha Sound Reinforcement Handbook preamp gain staging:
+     1:1 dB headamp curve (`gain = 28` -> unity `1.0x`, `+12 dB` -> `~3.981x`,
+     `-20 dB` Pad -> `0.10x`), transducer sensitivity (`mV/Pa`), AnalogIQ
+     soft-clipping above normal operating peaks, and ambient room-pickup floor.
+   - 3-Path acoustic feedback solver combining Direct path, 6-wall first-order
+     image-source reflections, and diffuse reverberant field (`REE 1/Q_mic`),
+     plus room eigenmodes, gain-weighted `NOM`, `PAG/NAG/FSM` diagnostics, and
+     a real-time multi-mode resonator (`clean` / `pre_ring` / `howl`).
+
+2. Side-by-Side First-Person FOH Mini Console & Virtual Processing Screen
+   - Displays the fader bank (`venue-fp-fader-bank`) side-by-side next to a
+     recessed Qu-24 virtual touchscreen processing display
+     (`venue-fp-processing-rect`) in FOH/first-person POVs.
+   - Upgrades channel/bus strips with tall `76px` pointer-draggable motorized
+     faders, green `SEL` buttons, clip/feedback LEDs, and cyan hardware-move
+     glow (`is-hw-moving`).
+   - Virtual screen includes Overview/Preamp/PEQ/Dyn/Sends tabs, a real RBJ
+     40-point PEQ/HPF SVG curve with pulsing red ringing-Hz marker, live GBF
+     and wall-reflection share badge (`venue-fp-gbf-badge`), and a Bus 28-band
+     GEQ bar graph (`venue-fp-bus-geq`).
+
+3. Custom Layer DAW Strip SEL & Any-Control Auto-Selection
+   - Decodes Qu-24 Custom Layer DAW strip `SEL` messages (`Note On 0x20..0x37`
+     on MIDI channel `N+1`, tagged `source: "daw_strip"`), even when
+     `autoMidiChannel` / `rxOmni` mode is active.
+   - Auto-selects the touched channel or bus onto the virtual processing screen
+     from any manual/hardware control (`SEL`, `PAFL`, `Mute`, `Fader`, or
+     processing parameter), while excluding automated Run of Show cue playback.
 
 What's New in SonicForge Qu Studio v2.9
 ---------------------------------------

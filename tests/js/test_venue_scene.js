@@ -564,5 +564,125 @@ test("Wave 15 Venue3D drag-drop placement, fullscreen lock, softkey bar, and FP 
 	assert.match(venueSrc, /\+48V[\s\S]*PAD[\s\S]*HPF[\s\S]*PEQ[\s\S]*COMP/, "venue-fp-processing-rect must render Gain, +48V, Pad, HPF, PEQ, Comp, and Sends in channel mode");
 });
 
+test("v3.0 FP Mini Console & Virtual Touchscreen: testids, fader taper helpers, and RBJ PEQ SVG curve path", () => {
+	const venueSrc = fs.readFileSync(VENUE_FILE, "utf8");
+	const requiredFpTestIds = [
+		"venue-fp-console",
+		"venue-fp-toggle",
+		"venue-fp-screen-toggle",
+		"venue-fp-fader-bank",
+		"venue-fp-strip-",
+		"venue-fp-sel-",
+		"venue-fp-bus-master",
+		"venue-fp-bus-sel",
+		"venue-fp-processing-rect",
+		"venue-fp-gbf-badge",
+		"venue-fp-screen-tab-overview",
+		"venue-fp-screen-tab-preamp",
+		"venue-fp-screen-tab-peq",
+		"venue-fp-screen-tab-dyn",
+		"venue-fp-screen-tab-sends",
+		"venue-fp-proc-gain",
+		"venue-fp-peq-svg"
+	];
+	for (const tid of requiredFpTestIds) {
+		assert.ok(venueSrc.includes(tid), `14_Venue3D.js missing FP mini console testid: ${tid}`);
+	}
+	assert.match(venueSrc, /ui:sel/, "14_Venue3D.js must subscribe to SF.bus ui:sel");
+	assert.match(venueSrc, /lastHwActivity/, "14_Venue3D.js must react to ctx.lastHwActivity");
+	assert.match(venueSrc, /is-hw-moving/, "14_Venue3D.js must apply .is-hw-moving glow class");
+	assert.match(venueSrc, /setPointerCapture/, "14_Venue3D.js faders must support pointer capture dragging");
+	assert.match(venueSrc, /grid-template-columns:minmax\(0,1\.38fr\) minmax\(260px,1fr\)/, "must define side-by-side FP deck CSS grid");
 
+	const doc = createStubDocument();
+	const ctx = loadChunks(
+		["19_sfRegistry.js", "20_acousticsMaterials.js", "21_acousticsRoom.js", "22_acousticsTransducers.js", "23_acousticsField.js", "04_acoustics.js", "14_Venue3D.js"],
+		{ document: doc }
+	);
+	const V = ctx.SF.venue3d;
+	assert.equal(typeof V.v3dDbToFaderPct, "function");
+	assert.equal(typeof V.v3dFaderRatioToDb, "function");
+	assert.equal(typeof V.v3dBuildPeqCurvePath, "function");
 
+	// 1. Fader taper clamps, unity point, strict monotonicity, and round-trip inverse
+	assert.equal(V.v3dDbToFaderPct(-80), 0);
+	assert.equal(V.v3dDbToFaderPct(-60), 0);
+	assert.equal(V.v3dDbToFaderPct(0), 75);
+	assert.equal(V.v3dDbToFaderPct(10), 100);
+	assert.equal(V.v3dDbToFaderPct(24), 100);
+	assert.equal(V.v3dDbToFaderPct(NaN), 0);
+
+	assert.equal(V.v3dFaderRatioToDb(-0.5), -60);
+	assert.equal(V.v3dFaderRatioToDb(0), -60);
+	assert.equal(V.v3dFaderRatioToDb(0.75), 0);
+	assert.equal(V.v3dFaderRatioToDb(1), 10);
+	assert.equal(V.v3dFaderRatioToDb(1.4), 10);
+
+	const samples = [-60, -40, -30, -20, -15, -10, -6, -3, 0, 3, 6, 10];
+	let prevPct = -1;
+	for (const db of samples) {
+		const pct = V.v3dDbToFaderPct(db);
+		assert.ok(pct > prevPct, `v3dDbToFaderPct must be strictly monotonic at ${db} dB (${pct} <= ${prevPct})`);
+		prevPct = pct;
+		const back = V.v3dFaderRatioToDb(pct / 100);
+		assert.ok(Math.abs(back - db) <= 0.1, `round-trip fader law mismatch at ${db} dB -> ${pct}% -> ${back} dB`);
+	}
+
+	// 2. RBJ PEQ SVG curve path parsing helper
+	const parsePts = (d) => Array.from(d.matchAll(/[ML]\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/g)).map((m) => ({
+		x: Number(m[1]),
+		y: Number(m[2])
+	}));
+
+	const flatNull = parsePts(V.v3dBuildPeqCurvePath(null, 200, 58));
+	assert.equal(flatNull.length, 40, "PEQ curve must sample 40 log-spaced points");
+	assert.ok(flatNull.every((p) => p.y === 29), "null strip must produce exact flat midline y=29");
+
+	const flatByp = parsePts(V.v3dBuildPeqCurvePath({
+		hpf: false,
+		hpfHz: 80,
+		peqEnabled: false,
+		peqBands: [{ freq: 1000, gain: 12, q: 1.5, type: "peaking" }]
+	}, 200, 58));
+	assert.equal(flatByp.length, 40);
+	assert.ok(flatByp.every((p) => p.y === 29), "peqEnabled:false & hpf:false must produce flat midline even with non-zero band gain");
+
+	const boostPath = parsePts(V.v3dBuildPeqCurvePath({
+		hpf: false,
+		hpfHz: 80,
+		peqEnabled: true,
+		peqBands: [{ freq: 1000, gain: 9, q: 1.4, type: "peaking" }]
+	}, 200, 58));
+	const minBoostY = Math.min(...boostPath.map((p) => p.y));
+	assert.ok(minBoostY < 20, `expected +9 dB peaking boost to deflect SVG upward (minY=${minBoostY} < 20)`);
+
+	const cutPath = parsePts(V.v3dBuildPeqCurvePath({
+		hpf: false,
+		hpfHz: 80,
+		peqEnabled: true,
+		peqBands: [{ freq: 2500, gain: -9, q: 2.0, type: "peaking" }]
+	}, 200, 58));
+	const maxCutY = Math.max(...cutPath.map((p) => p.y));
+	assert.ok(maxCutY > 38, `expected -9 dB peaking cut to deflect SVG downward (maxY=${maxCutY} > 38)`);
+
+	const hpfPath = parsePts(V.v3dBuildPeqCurvePath({
+		hpf: true,
+		hpfHz: 150,
+		peqEnabled: false,
+		peqBands: []
+	}, 200, 58));
+	assert.ok(hpfPath[0].y > 40, `expected HPF at 150 Hz to attenuate 20 Hz downward (y0=${hpfPath[0].y} > 40)`);
+	assert.ok(Math.abs(hpfPath[39].y - 29) < 1.5, `expected HPF at 150 Hz to leave 20 kHz near flat midline (y39=${hpfPath[39].y})`);
+
+	// 3. Graceful flat fallback when computeStripEqAtHz is absent
+	const docNoEq = createStubDocument();
+	const ctxNoEq = loadChunks(["19_sfRegistry.js", "14_Venue3D.js"], { document: docNoEq });
+	const fallbackPts = parsePts(ctxNoEq.SF.venue3d.v3dBuildPeqCurvePath({
+		hpf: true,
+		hpfHz: 150,
+		peqEnabled: true,
+		peqBands: [{ freq: 1000, gain: 12, q: 1.4, type: "peaking" }]
+	}, 200, 58));
+	assert.equal(fallbackPts.length, 40);
+	assert.ok(fallbackPts.every((p) => p.y === 29), "missing computeStripEqAtHz must gracefully fall back to flat midline");
+});

@@ -1013,7 +1013,9 @@ class QuMidiStreamParser:
                     daw_res = self._handle_daw_strip_msg(st, d1, d2, ch)
                     if daw_res:
                         out.append(daw_res)
-                    continue
+                        continue
+                    if self.filter_midi_channel is not None or self._is_daw_strip_msg_range(st, d1, ch):
+                        continue
                 if self.filter_midi_channel is not None and ch != self.filter_midi_channel:
                     continue
                 res = self._handle_msg(st, d1, d2, ch)
@@ -1076,6 +1078,21 @@ class QuMidiStreamParser:
         if cmd == 0x12 and len(buf) >= 12:
             return {"control": "sysex_meters_toggle", "midiCh": midi_ch, "enabled": buf[10] >= 1}
         return None
+
+    def _is_daw_strip_msg_range(self, st: int, d1: int, ch: int) -> bool:
+        hi = st & 0xF0
+        st_c = self._ch_state[ch]
+        if hi == 0x90:
+            note = d1 & 0x7F
+            return (
+                0x00 <= note <= 0x17
+                or 0x20 <= note <= 0x37
+                or 0x40 <= note <= 0x57
+                or 0x60 <= note <= 0x69
+            )
+        if hi == 0xB0:
+            return st_c["nrpn_msb"] < 0 and st_c["nrpn_lsb"] < 0 and 0x00 <= d1 <= 0x17
+        return False
 
     def _handle_daw_strip_msg(self, st: int, d1: int, d2: int, ch: int) -> Optional[Tuple[Dict[str, Any], List[int]]]:
         hi = st & 0xF0
@@ -2171,8 +2188,18 @@ class StandaloneQuDesktopServer:
         self._last_sync_frame_mono = 0.0
         self._last_meters_broadcast = 0.0
 
-        self.tcp_parser = QuMidiStreamParser("classic", None)
-        self.virtual_in_parser = QuMidiStreamParser("classic", None)
+        self.tcp_parser = QuMidiStreamParser(
+            "classic",
+            None,
+            accept_daw_strips=True,
+            known_qu_midi_ch=self.config["midiChannel"],
+        )
+        self.virtual_in_parser = QuMidiStreamParser(
+            "classic",
+            None,
+            accept_daw_strips=True,
+            known_qu_midi_ch=self.config["midiChannel"],
+        )
         self.fe_pulses = 0
         self.tx_packets = 0
         self.rx_packets = 0
@@ -2317,8 +2344,8 @@ class StandaloneQuDesktopServer:
         self.tcp_parser.set_config(
             self.config["family"],
             None if (self.config["autoMidiChannel"] or self.config["rxOmni"]) else self.config["midiChannel"],
-            accept_daw_strips=not self.config["autoMidiChannel"],
-            known_qu_midi_ch=None if self.config["autoMidiChannel"] else self.config["midiChannel"],
+            accept_daw_strips=True,
+            known_qu_midi_ch=self.config["midiChannel"],
         )
         await self.broadcast(self._status_payload(f"Connecting to Allen & Heath Qu at {ip}:{port}...", connected=False))
 
@@ -2579,6 +2606,12 @@ class StandaloneQuDesktopServer:
                                 f"Locked to {ev['model']} V{ev['version']} on MIDI Ch {det_ch + 1} — syncing full desk state...",
                             )
                         else:
+                            self.tcp_parser.set_config(
+                                self.config["family"],
+                                self.tcp_parser.filter_midi_channel,
+                                accept_daw_strips=True,
+                                known_qu_midi_ch=det_ch,
+                            )
                             await self.broadcast(self._status_payload(
                                 f"Detected {ev['model']} V{ev['version']} (desk Ch {det_ch + 1}, TX Ch {self.config['midiChannel'] + 1}) — syncing...",
                                 connected=True,
@@ -2727,10 +2760,15 @@ class StandaloneQuDesktopServer:
                 self.tcp_parser.set_config(
                     self.config["family"],
                     rx_filter,
-                    accept_daw_strips=not self.config["rxOmni"],
-                    known_qu_midi_ch=self.config["midiChannel"] if not self.config["rxOmni"] else None,
+                    accept_daw_strips=True,
+                    known_qu_midi_ch=self.config["midiChannel"],
                 )
-            self.virtual_in_parser.set_config(self.config["family"], None if self.config["rxOmni"] else self.config["midiChannel"])
+            self.virtual_in_parser.set_config(
+                self.config["family"],
+                None if self.config["rxOmni"] else self.config["midiChannel"],
+                accept_daw_strips=True,
+                known_qu_midi_ch=self.config["midiChannel"],
+            )
             await self.broadcast(self._status_payload(
                 f"Standalone desktop linked: {self.config['mode']} · {self.config['family']} · TX Ch {self.config['midiChannel'] + 1}"
             ))
@@ -2871,7 +2909,12 @@ class StandaloneQuDesktopServer:
             wire = encode_qu_control(ev, self.config["midiChannel"], self.config["family"], desk_state=self.virtual_desk)
             encoded = compress_running_status(wire) if self.config["simulateRunningStatus"] else wire
             rx_filter = None if self.config["rxOmni"] else self.config["midiChannel"]
-            parser = QuMidiStreamParser(self.config["family"], rx_filter)
+            parser = QuMidiStreamParser(
+                self.config["family"],
+                rx_filter,
+                accept_daw_strips=True,
+                known_qu_midi_ch=self.config["midiChannel"],
+            )
             chunks = [[b] for b in encoded] if self.config["simulateFragmentation"] else [encoded]
             self.raw_rx_bytes += len(encoded)
             decoded_frames: List[Tuple[Dict[str, Any], List[int]]] = []

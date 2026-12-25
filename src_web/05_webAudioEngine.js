@@ -224,10 +224,139 @@ var WebAudioMixerEngine = (function () {
 		return /^M\d/.test(String(busKey || ""));
 	}
 
+	function computePreampDeltaDb(s) {
+		var gainDb = (s && typeof s.gain === "number" && Number.isFinite(s.gain)) ? s.gain : 28;
+		var padDb = (s && s.pad) ? 20 : 0;
+		return gainDb - 28 - padDb;
+	}
+
 	function computePreampGainLin(s) {
-		if (!s || typeof s.gain !== "number" || !Number.isFinite(s.gain)) return 1.0;
-		if (s.gain === 28) return 1.0;
-		return clamp(dbToLin((s.gain - 28) * 1.45), 0.01, 32.0);
+		if (!s) return 1.0;
+		var deltaDb = computePreampDeltaDb(s);
+		if (Math.abs(deltaDb) < 1e-9) return 1.0;
+		return clamp(dbToLin(deltaDb), 0.005, 45.0);
+	}
+
+	function softClipSample(x, kneeStart, maxOut) {
+		var k = (typeof kneeStart === "number" && Number.isFinite(kneeStart)) ? clamp(kneeStart, 0.1, 0.99) : 0.85;
+		var m = (typeof maxOut === "number" && Number.isFinite(maxOut)) ? clamp(maxOut, k + 0.01, 1.0) : 0.98;
+		var v = Number(x) || 0;
+		var ax = Math.abs(v);
+		if (ax <= k) return v;
+		var span = m - k;
+		return (v < 0 ? -1 : 1) * (k + span * Math.tanh((ax - k) / span));
+	}
+
+	function makeSoftClipCurve(kneeStart, maxOut) {
+		var k = (typeof kneeStart === "number" && Number.isFinite(kneeStart)) ? clamp(kneeStart, 0.1, 0.99) : 0.85;
+		var m = (typeof maxOut === "number" && Number.isFinite(maxOut)) ? clamp(maxOut, k + 0.01, 1.0) : 0.98;
+		var len = 1025;
+		var curve = new Float32Array(len);
+		var mid = (len - 1) * 0.5;
+		for (var i = 0; i < len; i++) {
+			var x = (i - mid) / mid;
+			curve[i] = softClipSample(x, k, m);
+		}
+		return curve;
+	}
+
+	function computeFeedbackRegime(loopGain) {
+		var lg = Number.isFinite(Number(loopGain)) ? Number(loopGain) : 0;
+		if (lg < 0.55) {
+			return { regime: "clean", loopFeedbackGain: 0, q: 6, oscSeedAmp: 0 };
+		}
+		if (lg < 0.96) {
+			var tPre = (lg - 0.55) / (0.96 - 0.55);
+			return {
+				regime: "pre_ring",
+				loopFeedbackGain: Number((0.08 + tPre * 0.54).toFixed(3)),
+				q: Number((6 + tPre * 18).toFixed(2)),
+				oscSeedAmp: 0
+			};
+		}
+		var tHowl = clamp((lg - 0.96) / 0.49, 0, 1);
+		return {
+			regime: "howl",
+			loopFeedbackGain: Number((0.68 + tHowl * 0.20).toFixed(3)),
+			q: Number((24 + tHowl * 10).toFixed(2)),
+			oscSeedAmp: Number((0.015 + tHowl * 0.095).toFixed(4))
+		};
+	}
+
+	var MIC_Q_BY_PATTERN = {
+		omni: 1.0,
+		cardioid: 3.0,
+		supercardioid: 3.7,
+		hypercardioid: 4.0,
+		fig8: 3.0,
+		figure8: 3.0
+	};
+
+	function getMicDirectivityQForStrip(scene, stripIdx) {
+		var A = SF.acoustics;
+		var micEntry = null;
+		if (scene && Array.isArray(scene.mics)) {
+			for (var i = 0; i < scene.mics.length; i++) {
+				if (scene.mics[i] && scene.mics[i].stripId === stripIdx) {
+					micEntry = scene.mics[i];
+					break;
+				}
+			}
+			if (!micEntry) micEntry = scene.mics[stripIdx];
+		}
+		var micId = (micEntry && micEntry.micId) || "sm58";
+		var micSpec = (A && typeof A.getMic === "function") ? A.getMic(micId) : null;
+		if (A && typeof A.getMicDirectivityQ === "function" && micSpec) {
+			var qVal = Number(A.getMicDirectivityQ(micSpec));
+			if (Number.isFinite(qVal) && qVal > 0) return qVal;
+		}
+		var pattern = (micSpec && micSpec.pattern) ? String(micSpec.pattern).toLowerCase() : "cardioid";
+		return MIC_Q_BY_PATTERN[pattern] || 3.0;
+	}
+
+	function computeRoomLiveliness(scene) {
+		if (!scene || !scene.room) return { isOutdoor: false, liveliness: 0.5 };
+		if (scene.room.openAir) return { isOutdoor: true, liveliness: 0 };
+		var isOutdoor = false;
+		var alphaBar = 0.3;
+		if (SF.acoustics && typeof SF.acoustics.computeRoom === "function") {
+			var info = SF.acoustics.computeRoom(scene.room);
+			if (info) {
+				isOutdoor = Boolean(info.isOutdoor);
+				if (isOutdoor) return { isOutdoor: true, liveliness: 0 };
+				if (typeof info.alphaBar === "number" && Number.isFinite(info.alphaBar)) {
+					alphaBar = info.alphaBar;
+				} else if (info.roomConstant && info.surfaceArea > 0) {
+					var rcMid = ((Number(info.roomConstant[500]) || 0) + (Number(info.roomConstant[1000]) || 0)) * 0.5;
+					if (rcMid > 0) alphaBar = rcMid / (info.surfaceArea + rcMid);
+				}
+			}
+		}
+		return { isOutdoor: isOutdoor, liveliness: clamp(1 - alphaBar, 0.1, 0.95) };
+	}
+
+	function synthesizeRoomPickupStereo(sampleRate, durationSec, seed) {
+		var sr = Math.max(8000, Math.round(Number(sampleRate) || 48000));
+		var dur = clamp(Number(durationSec) || 2.0, 0.2, 8.0);
+		var outLen = Math.max(64, Math.round(dur * sr));
+		var fadeSamples = Math.min(Math.floor(outLen / 4), Math.max(32, Math.round(0.15 * sr)));
+		var rawLen = outLen + fadeSamples;
+		var baseSeed = Number.isFinite(Number(seed)) ? (Math.floor(Number(seed)) >>> 0) : 9901;
+		var rngL = ambMulberry32(baseSeed ^ 0x1F2E3D4C);
+		var rngR = ambMulberry32(baseSeed ^ 0x5B6A7988);
+		var rawL = ambPinkNoise(rawLen, rngL);
+		var rawR = ambPinkNoise(rawLen, rngR);
+		var hpC = ambBiquadCoeffs("highpass", 65, Math.SQRT1_2, 0, sr);
+		var lpC = ambBiquadCoeffs("lowpass", Math.min(4500, sr * 0.42), Math.SQRT1_2, 0, sr);
+		ambApplyBiquadLoopInPlace(rawL, hpC);
+		ambApplyBiquadLoopInPlace(rawR, hpC);
+		ambApplyBiquadLoopInPlace(rawL, lpC);
+		ambApplyBiquadLoopInPlace(rawR, lpC);
+		ambApplyDcBlockerInPlace(rawL, sr);
+		ambApplyDcBlockerInPlace(rawR, sr);
+		var looped = ambEqualPowerCrossfade(rawL, rawR, outLen, fadeSamples);
+		ambNormalizeStereo(looped.left, looped.right, -10.0, -1.0);
+		return { left: looped.left, right: looped.right, sampleRate: sr };
 	}
 
 	function computeStripGainLin(s, anyPafl, scale) {
@@ -858,6 +987,7 @@ var WebAudioMixerEngine = (function () {
 		var m1Master = busMasters.M1 || { fader: -60, mute: true, geqEnabled: false, geqCuts: {} };
 		var mtx1Master = busMasters.MTX1 || { fader: -60, mute: true, delayEnabled: false, delayMs: 0 };
 		var activeStrips = 0;
+		var preampClippedStrips = [];
 
 		for (var i = 0; i < Math.min(NUM_STRIPS, strips.length); i++) {
 			var s = strips[i];
@@ -890,10 +1020,32 @@ var WebAudioMixerEngine = (function () {
 
 			// Preamp gain (head of strip chain, before polarity/HPF/PEQ/gate/comp/sends/PAFL)
 			var preampLin = computePreampGainLin(s);
+			var stripPreampPeak = 0;
 			if (preampLin !== 1.0) {
 				for (var pgi = 0; pgi < n; pgi++) {
-					cL[pgi] *= preampLin;
-					cR[pgi] *= preampLin;
+					var vl = cL[pgi] * preampLin;
+					var vr = cR[pgi] * preampLin;
+					var al = Math.abs(vl);
+					var ar = Math.abs(vr);
+					if (al > stripPreampPeak) stripPreampPeak = al;
+					if (ar > stripPreampPeak) stripPreampPeak = ar;
+					cL[pgi] = vl;
+					cR[pgi] = vr;
+				}
+			} else {
+				for (var pgc = 0; pgc < n; pgc++) {
+					var alc = Math.abs(cL[pgc]);
+					var arc = Math.abs(cR[pgc]);
+					if (alc > stripPreampPeak) stripPreampPeak = alc;
+					if (arc > stripPreampPeak) stripPreampPeak = arc;
+				}
+			}
+			// AnalogIQ soft-clipping knee above 0.95 peak (transparent on normal -18 dBFS signals)
+			if (stripPreampPeak > 0.95) {
+				preampClippedStrips.push(i);
+				for (var sci = 0; sci < n; sci++) {
+					cL[sci] = softClipSample(cL[sci], 0.85, 0.98);
+					cR[sci] = softClipSample(cR[sci], 0.85, 0.98);
 				}
 			}
 
@@ -1124,7 +1276,8 @@ var WebAudioMixerEngine = (function () {
 				durationSec: n / sr,
 				ambienceEnabled: ambEnabled,
 				ambienceProfile: ambEnabled ? ambProfile : null,
-				ambienceLevelDb: ambEnabled ? ambLevelDb : null
+				ambienceLevelDb: ambEnabled ? ambLevelDb : null,
+				preampClippedStrips: preampClippedStrips
 			}
 		};
 	}
@@ -1387,9 +1540,12 @@ var WebAudioMixerEngine = (function () {
 	SF.engineHelpers = {
 		isSendPre: isSendPre,
 		isSendAssigned: isSendAssigned,
+		computePreampDeltaDb: computePreampDeltaDb,
 		computePreampGainLin: computePreampGainLin,
 		computeStripGainLin: computeStripGainLin,
 		computeSendGainLin: computeSendGainLin,
+		computeFeedbackRegime: computeFeedbackRegime,
+		makeSoftClipCurve: makeSoftClipCurve,
 		AMBIENCE_PROFILES: AMBIENCE_PROFILES,
 		synthesizeAmbienceStereo: synthesizeAmbienceStereo
 	};
@@ -1426,6 +1582,12 @@ var WebAudioMixerEngine = (function () {
 			this.feedbackOsc = null;
 			this.feedbackFilter = null;
 			this.feedbackGain = null;
+			this.fbDelay = null;
+			this.fbRes1 = null;
+			this.fbRes2 = null;
+			this.fbSoftClip = null;
+			this.fbLoopGain = null;
+			this._roomPickupSource = null;
 			this.chains = [];
 			this.enabled = false;
 
@@ -1609,23 +1771,80 @@ var WebAudioMixerEngine = (function () {
 			paflBus.connect(roomPostBus);
 			this.paflBus = paflBus;
 
-			// Dynamic Larsen feedback resonator
+			// Dynamic Larsen feedback resonator + multi-mode room-reflection feedback loop
 			var fbOsc = ctx.createOscillator();
 			fbOsc.type = "sine";
 			fbOsc.frequency.value = feedbackHz || 2500;
 			var fbFilter = ctx.createBiquadFilter();
 			fbFilter.type = "bandpass";
 			fbFilter.frequency.value = feedbackHz || 2500;
-			fbFilter.Q.value = 8.0;
+			fbFilter.Q.value = 6.0;
 			var fbGain = ctx.createGain();
 			fbGain.gain.value = 0;
 			fbOsc.connect(fbFilter);
 			fbFilter.connect(fbGain);
-			fbGain.connect(roomInBus);
+
+			if (typeof ctx.createDelay === "function" && typeof ctx.createWaveShaper === "function") {
+				var fbDelay = ctx.createDelay(0.15);
+				fbDelay.delayTime.value = 0.016;
+				var maxFbFreq = Math.min(14000, (ctx.sampleRate || 48000) * 0.44);
+				var initFbHz = clamp(feedbackHz || 2500, 40, maxFbFreq);
+				var fbRes1 = ctx.createBiquadFilter();
+				fbRes1.type = "bandpass";
+				fbRes1.frequency.value = initFbHz;
+				fbRes1.Q.value = 6.0;
+				var fbRes2 = ctx.createBiquadFilter();
+				fbRes2.type = "bandpass";
+				fbRes2.frequency.value = clamp(initFbHz * 0.5, 40, maxFbFreq);
+				fbRes2.Q.value = 6.0;
+				var fbSoftClip = ctx.createWaveShaper();
+				try { fbSoftClip.curve = makeSoftClipCurve(0.75, 0.92); } catch {}
+				try { fbSoftClip.oversample = "2x"; } catch {}
+				var fbLoopGain = ctx.createGain();
+				fbLoopGain.gain.value = 0;
+
+				roomPostBus.connect(fbDelay);
+				fbGain.connect(fbDelay);
+				fbDelay.connect(fbRes1);
+				fbDelay.connect(fbRes2);
+				fbRes1.connect(fbSoftClip);
+				fbRes2.connect(fbSoftClip);
+				fbSoftClip.connect(fbLoopGain);
+				fbLoopGain.connect(roomInBus);
+
+				this.fbDelay = fbDelay;
+				this.fbRes1 = fbRes1;
+				this.fbRes2 = fbRes2;
+				this.fbSoftClip = fbSoftClip;
+				this.fbLoopGain = fbLoopGain;
+			} else {
+				fbGain.connect(roomInBus);
+				this.fbDelay = null;
+				this.fbRes1 = null;
+				this.fbRes2 = null;
+				this.fbSoftClip = null;
+				this.fbLoopGain = null;
+			}
 			fbOsc.start();
 			this.feedbackOsc = fbOsc;
 			this.feedbackFilter = fbFilter;
 			this.feedbackGain = fbGain;
+
+			// Shared looping pink-filtered room-pickup floor (feeds each open mic before preamp/gate/EQ/comp)
+			this._roomPickupSource = null;
+			if (typeof ctx.createBuffer === "function" && typeof ctx.createBufferSource === "function") {
+				try {
+					var rpPcm = synthesizeRoomPickupStereo(ctx.sampleRate, 2.0, 9901);
+					var rpBuf = stereoPcmToAudioBuffer(ctx, rpPcm);
+					var rpSrc = ctx.createBufferSource();
+					rpSrc.buffer = rpBuf;
+					rpSrc.loop = true;
+					try { rpSrc.start(); } catch {}
+					this._roomPickupSource = rpSrc;
+				} catch {
+					this._roomPickupSource = null;
+				}
+			}
 
 			// Light background venue ambience -> room-aware filter -> ambienceGain -> roomInBus
 			// (passes through 3D room IR convolver; never enters per-strip stripAnalyser meters or strip gates)
@@ -1672,12 +1891,31 @@ var WebAudioMixerEngine = (function () {
 			var sourceInput = ctx.createGain();
 			sourceInput.gain.value = 1.0;
 
+			var roomPickupGain = null;
+			if (this._roomPickupSource) {
+				roomPickupGain = ctx.createGain();
+				roomPickupGain.gain.value = 0;
+				try {
+					this._roomPickupSource.connect(roomPickupGain);
+					roomPickupGain.connect(sourceInput);
+				} catch {
+					roomPickupGain = null;
+				}
+			}
+
 			var mLo = ctx.createBiquadFilter(); mLo.type = "lowshelf"; mLo.frequency.value = 120;
 			var mMd = ctx.createBiquadFilter(); mMd.type = "peaking"; mMd.frequency.value = 1000; mMd.Q.value = 0.9;
 			var mHi = ctx.createBiquadFilter(); mHi.type = "highshelf"; mHi.frequency.value = 4800;
 
 			var preampGain = ctx.createGain();
 			preampGain.gain.value = computePreampGainLin(s);
+
+			var preampClipper = null;
+			if (typeof ctx.createWaveShaper === "function") {
+				preampClipper = ctx.createWaveShaper();
+				try { preampClipper.curve = makeSoftClipCurve(0.85, 0.98); } catch {}
+				try { preampClipper.oversample = "2x"; } catch {}
+			}
 
 			var polarityGain = ctx.createGain();
 			polarityGain.gain.value = s.polarity ? -1 : 1;
@@ -1739,7 +1977,12 @@ var WebAudioMixerEngine = (function () {
 			mLo.connect(mMd);
 			mMd.connect(mHi);
 			mHi.connect(preampGain);
-			preampGain.connect(polarityGain);
+			if (preampClipper) {
+				preampGain.connect(preampClipper);
+				preampClipper.connect(polarityGain);
+			} else {
+				preampGain.connect(polarityGain);
+			}
 			polarityGain.connect(hpf);
 			hpf.connect(peqFilters[0]);
 			peqFilters[0].connect(peqFilters[1]);
@@ -1769,8 +2012,10 @@ var WebAudioMixerEngine = (function () {
 			var chain = {
 				sourceNode: null,
 				sourceInput: sourceInput,
+				roomPickupGain: roomPickupGain,
 				micFilters: [mLo, mMd, mHi],
 				preampGain: preampGain,
+				preampClipper: preampClipper,
 				polarityGain: polarityGain,
 				hpf: hpf,
 				peqFilters: peqFilters,
@@ -1918,7 +2163,7 @@ var WebAudioMixerEngine = (function () {
 			this._irVersion++;
 		}
 
-		sync(snapshot, feedbackHz, loopGain) {
+		sync(snapshot, feedbackHz, loopGain, acousticsV2) {
 			if (!this.ctx || !this.masterGain || !snapshot) return;
 			this._lastSnapshot = snapshot;
 			var now = this.ctx.currentTime;
@@ -1931,6 +2176,7 @@ var WebAudioMixerEngine = (function () {
 			var lrActive = isPatchOutputActive("LR");
 			var m1Active = isPatchOutputActive("M1");
 			var mtxActive = isPatchOutputActive("MTX1");
+			var roomMeta = computeRoomLiveliness(this.scene);
 
 			var lrLin = this.enabled && !anyPafl && lrActive && !lr.mute && lr.fader > -59 ? Math.min(1.6, dbToLin(lr.fader) * 0.28) : 0;
 			this.masterGain.gain.setTargetAtTime(this.enabled ? 0.85 : 0, now, 0.02);
@@ -1960,6 +2206,15 @@ var WebAudioMixerEngine = (function () {
 				var s = strips[idx];
 				if (!s) continue;
 				var inputActive = isPatchInputActive(idx);
+				if (n.roomPickupGain) {
+					var rpActive = this.enabled && this.roomSimEnabled && !roomMeta.isOutdoor && !anyPafl && !s.mute && inputActive;
+					var rpLin = 0;
+					if (rpActive) {
+						var micQ = getMicDirectivityQForStrip(this.scene, idx);
+						rpLin = 0.0012 * (1 / Math.sqrt(Math.max(1, micQ))) * roomMeta.liveliness;
+					}
+					n.roomPickupGain.gain.setTargetAtTime(rpLin, now, 0.03);
+				}
 				if (n.preampGain) n.preampGain.gain.setTargetAtTime(computePreampGainLin(s), now, 0.015);
 				n.polarityGain.gain.setTargetAtTime(s.polarity ? -1 : 1, now, 0.015);
 				n.hpf.frequency.setTargetAtTime(s.hpf ? clamp(s.hpfHz || 80, 20, this.ctx.sampleRate * 0.44) : 20, now, 0.015);
@@ -1992,24 +2247,75 @@ var WebAudioMixerEngine = (function () {
 				if (n.paflGain) n.paflGain.gain.setTargetAtTime(this.enabled && inputActive && s.pafl ? 1.0 : 0, now, 0.015);
 			}
 
-			var effFbHz = feedbackHz;
-			var effLoop = loopGain;
-			if (SF.acoustics && typeof SF.acoustics.computeAcousticsV2 === "function" && this.scene) {
-				var v2 = SF.acoustics.computeAcousticsV2({
+			var v2 = null;
+			if (acousticsV2 && acousticsV2.feedbackMatrix) {
+				v2 = acousticsV2;
+			} else if (SF.acoustics && typeof SF.acoustics.computeAcousticsV2 === "function" && this.scene) {
+				v2 = SF.acoustics.computeAcousticsV2({
 					scene: this.scene,
 					strips: strips,
 					busMasters: bm,
 					feedbackHz: feedbackHz || 2500
 				});
-				if (v2 && typeof v2.worstFeedbackHz === "number" && !feedbackHz) effFbHz = v2.worstFeedbackHz;
-				if (v2 && typeof v2.loopGain === "number" && loopGain === undefined) effLoop = v2.loopGain;
+			}
+
+			var ringDrillOverride = Boolean(acousticsV2 && acousticsV2._ringDrillOverride);
+			var effFbHz = feedbackHz;
+			if (v2 && typeof v2.worstFeedbackHz === "number" && Number.isFinite(v2.worstFeedbackHz) && !ringDrillOverride) {
+				effFbHz = v2.worstFeedbackHz;
+			} else if (!effFbHz && v2 && typeof v2.worstFeedbackHz === "number" && Number.isFinite(v2.worstFeedbackHz)) {
+				effFbHz = v2.worstFeedbackHz;
+			}
+			var effLoop = loopGain;
+			if (effLoop === undefined && v2 && typeof v2.loopGain === "number") {
+				effLoop = v2.loopGain;
+			}
+
+			var regime = computeFeedbackRegime(effLoop);
+			var maxFreq = Math.min(14000, (this.ctx.sampleRate || 48000) * 0.44);
+			var fTarget = clamp(effFbHz || 2500, 40, maxFreq);
+			var topModes = (v2 && v2.feedbackMatrix && Array.isArray(v2.feedbackMatrix.topModes)) ? v2.feedbackMatrix.topModes : [];
+			var mode0 = topModes[0] || null;
+			var mode1 = topModes[1] || null;
+			var res1Hz = clamp((mode0 && Number.isFinite(Number(mode0.peakHz))) ? Number(mode0.peakHz) : fTarget, 40, maxFreq);
+			var res2Hz = clamp((mode1 && Number.isFinite(Number(mode1.peakHz))) ? Number(mode1.peakHz) : Math.max(40, res1Hz * 0.5), 40, maxFreq);
+			var rtDelayMs = (mode0 && Number.isFinite(Number(mode0.roundTripDelayMs))) ? Number(mode0.roundTripDelayMs) : 16;
+			var delaySec = clamp((rtDelayMs || 16) / 1000, 0.004, 0.12);
+			var fbActive = Boolean(this.enabled && !anyPafl);
+
+			if (this.fbDelay) {
+				this.fbDelay.delayTime.setTargetAtTime(delaySec, now, 0.03);
+			}
+			if (this.fbRes1) {
+				this.fbRes1.frequency.setTargetAtTime(res1Hz, now, 0.025);
+				this.fbRes1.Q.setTargetAtTime(regime.q, now, 0.03);
+			}
+			if (this.fbRes2) {
+				this.fbRes2.frequency.setTargetAtTime(res2Hz, now, 0.025);
+				this.fbRes2.Q.setTargetAtTime(regime.q, now, 0.03);
+			}
+			if (this.fbLoopGain) {
+				if (anyPafl) {
+					if (typeof this.fbLoopGain.gain.cancelScheduledValues === "function") this.fbLoopGain.gain.cancelScheduledValues(now);
+					if (typeof this.fbLoopGain.gain.setValueAtTime === "function") this.fbLoopGain.gain.setValueAtTime(0, now);
+					else this.fbLoopGain.gain.setTargetAtTime(0, now, 0.005);
+				} else {
+					this.fbLoopGain.gain.setTargetAtTime(fbActive ? regime.loopFeedbackGain : 0, now, 0.03);
+				}
 			}
 			if (this.feedbackOsc && this.feedbackGain) {
-				var fTarget = clamp(effFbHz || 2500, 40, 14000);
 				this.feedbackOsc.frequency.setTargetAtTime(fTarget, now, 0.02);
-				if (this.feedbackFilter) this.feedbackFilter.frequency.setTargetAtTime(fTarget, now, 0.02);
-				var howlAmp = this.enabled && !anyPafl && (effLoop || 0) >= 0.98 ? Math.min(0.14, ((effLoop || 0) - 0.96) * 0.3) : 0;
-				this.feedbackGain.gain.setTargetAtTime(howlAmp, now, 0.04);
+				if (this.feedbackFilter) {
+					this.feedbackFilter.frequency.setTargetAtTime(fTarget, now, 0.02);
+					this.feedbackFilter.Q.setTargetAtTime(regime.q, now, 0.03);
+				}
+				if (anyPafl) {
+					if (typeof this.feedbackGain.gain.cancelScheduledValues === "function") this.feedbackGain.gain.cancelScheduledValues(now);
+					if (typeof this.feedbackGain.gain.setValueAtTime === "function") this.feedbackGain.gain.setValueAtTime(0, now);
+					else this.feedbackGain.gain.setTargetAtTime(0, now, 0.005);
+				} else {
+					this.feedbackGain.gain.setTargetAtTime(fbActive ? regime.oscSeedAmp : 0, now, 0.04);
+				}
 			}
 			this._syncAmbienceGraph();
 		}
@@ -2057,6 +2363,20 @@ var WebAudioMixerEngine = (function () {
 				var isOut = Boolean(this.scene && this.scene.room && this.scene.room.openAir);
 				this.dryGain.gain.setTargetAtTime(this.roomSimEnabled ? (isOut ? 0.96 : 0.72) : 1.0, now, 0.03);
 				this.wetGain.gain.setTargetAtTime(this.roomSimEnabled ? (isOut ? 0.06 : 0.45) : 0.0, now, 0.03);
+			}
+			if (this.ctx && this.chains.length > 0 && this._lastSnapshot) {
+				var rpNow = this.ctx.currentTime;
+				var rpMeta = computeRoomLiveliness(this.scene);
+				var rpPafl = this._isAnyPaflActive();
+				var rpStrips = Array.isArray(this._lastSnapshot.strips) ? this._lastSnapshot.strips : [];
+				for (var rpi = 0; rpi < this.chains.length; rpi++) {
+					var rpCh = this.chains[rpi];
+					var rpSt = rpStrips[rpi];
+					if (!rpCh || !rpCh.roomPickupGain) continue;
+					var rpActive = this.enabled && this.roomSimEnabled && !rpMeta.isOutdoor && !rpPafl && rpSt && !rpSt.mute && isPatchInputActive(rpi);
+					var rpVal = rpActive ? (0.0012 * (1 / Math.sqrt(Math.max(1, getMicDirectivityQForStrip(this.scene, rpi)))) * rpMeta.liveliness) : 0;
+					rpCh.roomPickupGain.gain.setTargetAtTime(rpVal, rpNow, 0.03);
+				}
 			}
 			this._syncAmbienceGraph();
 		}
@@ -2342,17 +2662,56 @@ var WebAudioMixerEngine = (function () {
 				try { this._auditionNode.disconnect(); } catch {}
 				this._auditionNode = null;
 			}
+			if (this._roomPickupSource) {
+				try { this._roomPickupSource.stop(); } catch {}
+				try { this._roomPickupSource.disconnect(); } catch {}
+				this._roomPickupSource = null;
+			}
 			for (var i = 0; i < this.chains.length; i++) {
 				var c = this.chains[i];
 				if (c && c.sourceNode) {
 					try { c.sourceNode.stop(); } catch {}
 					try { c.sourceNode.disconnect(); } catch {}
 				}
+				if (c && c.roomPickupGain) {
+					try { c.roomPickupGain.disconnect(); } catch {}
+				}
+				if (c && c.preampClipper) {
+					try { c.preampClipper.disconnect(); } catch {}
+				}
 			}
 			if (this.feedbackOsc) {
 				try { this.feedbackOsc.stop(); } catch {}
 				try { this.feedbackOsc.disconnect(); } catch {}
 				this.feedbackOsc = null;
+			}
+			if (this.feedbackFilter) {
+				try { this.feedbackFilter.disconnect(); } catch {}
+				this.feedbackFilter = null;
+			}
+			if (this.feedbackGain) {
+				try { this.feedbackGain.disconnect(); } catch {}
+				this.feedbackGain = null;
+			}
+			if (this.fbDelay) {
+				try { this.fbDelay.disconnect(); } catch {}
+				this.fbDelay = null;
+			}
+			if (this.fbRes1) {
+				try { this.fbRes1.disconnect(); } catch {}
+				this.fbRes1 = null;
+			}
+			if (this.fbRes2) {
+				try { this.fbRes2.disconnect(); } catch {}
+				this.fbRes2 = null;
+			}
+			if (this.fbSoftClip) {
+				try { this.fbSoftClip.disconnect(); } catch {}
+				this.fbSoftClip = null;
+			}
+			if (this.fbLoopGain) {
+				try { this.fbLoopGain.disconnect(); } catch {}
+				this.fbLoopGain = null;
 			}
 			if (this.ctx) {
 				try { this.ctx.close(); } catch {}

@@ -12588,7 +12588,7 @@ function encodeQuControl(ev, midiChannel = 0, family = "classic") {
 *  - Mute Note On velocity >= 0x40 (ON) vs 0x01..0x3F (OFF), ignoring 0x8N and vel === 0
 */
 var QuMidiStreamParser = class {
-	constructor(family = "classic", filterMidiChannel = null) {
+	constructor(family = "classic", filterMidiChannel = null, acceptDawStrips = false, knownQuMidiCh = null) {
 		this.runningStatus = 0;
 		this.inSysEx = false;
 		this.sysExBuf = [];
@@ -12599,6 +12599,8 @@ var QuMidiStreamParser = class {
 		this.lastDetectedMidiChannel = null;
 		this.family = family;
 		this.filterMidiChannel = filterMidiChannel;
+		this.acceptDawStrips = Boolean(acceptDawStrips);
+		this.knownQuMidiCh = typeof knownQuMidiCh === "number" && Number.isFinite(knownQuMidiCh) ? (knownQuMidiCh & 0x0F) : null;
 	}
 	_createChannelStates() {
 		return Array.from({ length: 16 }, () => ({
@@ -12610,9 +12612,14 @@ var QuMidiStreamParser = class {
 			bankLsb: -1
 		}));
 	}
-	setConfig(family, filterMidiChannel = null) {
+	setConfig(family, filterMidiChannel = null, opts = null) {
 		this.family = family;
 		this.filterMidiChannel = filterMidiChannel;
+		if (opts && typeof opts === "object") {
+			if (typeof opts.acceptDawStrips === "boolean") this.acceptDawStrips = opts.acceptDawStrips;
+			if (opts.knownQuMidiCh === null) this.knownQuMidiCh = null;
+			else if (typeof opts.knownQuMidiCh === "number" && Number.isFinite(opts.knownQuMidiCh)) this.knownQuMidiCh = opts.knownQuMidiCh & 0x0F;
+		}
 	}
 	reset() {
 		this.runningStatus = 0;
@@ -12621,6 +12628,51 @@ var QuMidiStreamParser = class {
 		this.dataBuf = [];
 		this.expectedDataLen = 0;
 		this.channelStates = this._createChannelStates();
+	}
+	_isDawStripMsgRange(st, d1) {
+		const hi = st & 0xF0;
+		const chN = st & 0x0F;
+		const cs = this.channelStates[chN];
+		if (hi === 0x90) {
+			const note = d1 & 0x7F;
+			return (note >= 0x00 && note <= 0x17) || (note >= 0x20 && note <= 0x37) || (note >= 0x40 && note <= 0x57) || (note >= 0x60 && note <= 0x69);
+		}
+		if (hi === 0xB0) {
+			return cs.nrpnMsb < 0 && cs.nrpnLsb < 0 && d1 >= 0x00 && d1 <= 0x17;
+		}
+		return false;
+	}
+	handleDawStripMessage(st, d1, d2) {
+		const hi = st & 0xF0;
+		const chN = st & 0x0F;
+		const cs = this.channelStates[chN];
+		if (hi === 0x80) return null;
+		if (hi === 0x90) {
+			if (d2 === 0x00) return null;
+			const note = d1 & 0x7F;
+			if (note >= 0x00 && note <= 0x17) {
+				return { event: { control: "mute", ch: note, mute: d2 >= 0x40, source: "daw_strip" }, bytes: [st, d1, d2] };
+			}
+			if (note >= 0x20 && note <= 0x37) {
+				if (d2 >= 0x40) return { event: { control: "sel", ch: note - 0x20, source: "daw_strip" }, bytes: [st, d1, d2] };
+				return null;
+			}
+			if (note >= 0x40 && note <= 0x57) {
+				return { event: { control: "pafl", ch: note - 0x40, value: d2 >= 0x40, source: "daw_strip" }, bytes: [st, d1, d2] };
+			}
+			if (note >= 0x60 && note <= 0x69) {
+				if (d2 >= 0x40) {
+					const key = (note - 0x60) + 1;
+					return { event: { control: "softkey", key, action: QU_SOFTKEY_ACTIONS[key], source: "daw_strip" }, bytes: [st, d1, d2] };
+				}
+				return null;
+			}
+			return null;
+		}
+		if (hi === 0xB0 && cs.nrpnMsb < 0 && cs.nrpnLsb < 0 && d1 >= 0x00 && d1 <= 0x17) {
+			return { event: { control: "fader", ch: d1, db: qu7BitFaderToDb(d2), raw7: d2, source: "daw_strip" }, bytes: [st, d1, d2] };
+		}
+		return null;
 	}
 	feed(chunk) {
 		const out = [];
@@ -12677,10 +12729,20 @@ var QuMidiStreamParser = class {
 				const d2 = this.expectedDataLen === 2 ? this.dataBuf[1] : 0;
 				this.dataBuf = [];
 				const chN = st & 0x0F;
-				this.lastDetectedMidiChannel = chN;
+				if (this.acceptDawStrips && this.knownQuMidiCh !== null && chN === ((this.knownQuMidiCh + 1) & 0x0F)) {
+					const dawParsed = this.handleDawStripMessage(st, d1, d2);
+					if (dawParsed) {
+						out.push(dawParsed);
+						continue;
+					}
+					if (this.filterMidiChannel !== null || this._isDawStripMsgRange(st, d1)) continue;
+				}
 				if (this.filterMidiChannel !== null && chN !== this.filterMidiChannel) continue;
 				const parsed = this.handleChannelMessage(st, d1, d2);
-				if (parsed) out.push(parsed);
+				if (parsed) {
+					if (!parsed.event || parsed.event.source !== "daw_strip") this.lastDetectedMidiChannel = chN;
+					out.push(parsed);
+				}
 			}
 		}
 		return out;
@@ -14595,13 +14657,16 @@ function computeAcoustics(params) {
 	const effectiveGeqCuts = m1GeqCuts ?? busMasters?.M1?.geqCuts ?? geqCuts ?? {};
 	const geqCutDb = effectiveGeqCuts[feedbackHz] ?? 0;
 	const peqAtRingDb = vox ? computeStripEqAtHz(vox, feedbackHz) : 0;
+	const preampGainDb = (vox && typeof vox.gain === "number" && Number.isFinite(vox.gain)) ? vox.gain : 28;
+	const padDb = (vox && vox.pad) ? 20 : 0;
+	const preampFactor = Math.pow(10, (preampGainDb - 28 - padDb) / 20);
 	const totalEqRelief = Math.pow(10, (geqCutDb + peqAtRingDb) / 26);
 	const m1Master = busMasters.M1 ?? { fader: 0, mute: false, pafl: false };
 	const m1Trim = m1Master.mute ? 0.02 : Math.pow(10, m1Master.fader / 32);
 	const drillBoost = ringDrillActive ? 1.55 : 1;
 	const sendM1 = vox?.sends?.M1 ?? -20;
 	const sendNorm = Math.max(0, (sendM1 + 60) / 70) * m1Trim * drillBoost;
-	const loopGain = !vox || vox.mute ? 0.04 : Math.min(1.45, sendNorm * patFactor * wedgeFactor * totalEqRelief * (1 + rt60 * 0.14));
+	const loopGain = !vox || vox.mute ? 0.04 : Math.min(1.45, Math.max(0.01, sendNorm * preampFactor * patFactor * wedgeFactor * totalEqRelief * (1 + rt60 * 0.14)));
 	const gbfDb = (1 - loopGain) * 16;
 	const lrMaster = busMasters.LR ?? { fader: 0, mute: false, pafl: false };
 	const fohSpl = lrMaster.mute ? 54 : Math.round(92 + lrMaster.fader * 0.7);
@@ -17632,6 +17697,172 @@ SF.acoustics = SF.acoustics || {};
 		return energy > 0 ? 10 * Math.log10(energy) : -Infinity;
 	}
 
+	var FEEDBACK_K_CAL_DB = -2.5;
+
+	function getMicDirectivityQ(micSpec) {
+		var spec = typeof micSpec === "string" ? A.getMic(micSpec) : micSpec;
+		var pat = String((spec && spec.pattern) || "cardioid").toLowerCase();
+		switch (pat) {
+			case "omni": return 1.0;
+			case "cardioid": return 3.0;
+			case "supercardioid": return 3.7;
+			case "hypercardioid": return 4.0;
+			case "figure8":
+			case "figure-8":
+			case "bidirectional":
+				return 3.0;
+			default: return 3.0;
+		}
+	}
+
+	function resolveMicSensitivityMvPa(micSpec) {
+		var spec = typeof micSpec === "string" ? A.getMic(micSpec) : micSpec;
+		var mv = spec && typeof spec.sensitivityMvPa === "number" && Number.isFinite(spec.sensitivityMvPa) && spec.sensitivityMvPa > 0
+			? spec.sensitivityMvPa
+			: 1.85;
+		return mv;
+	}
+
+	function computeMicSensitivityOffsetDb(micSpec) {
+		var mv = resolveMicSensitivityMvPa(micSpec);
+		return clamp(20 * Math.log10(mv / 1.85) * 0.35, -5.0, 8.0);
+	}
+
+	function computeMicSensitivityDbvPa(micSpec) {
+		var mv = resolveMicSensitivityMvPa(micSpec);
+		return Number((20 * Math.log10(mv / 1000)).toFixed(1));
+	}
+
+	function computeStripPreampLoopDb(strip, micSpec) {
+		var gainDb = (strip && typeof strip.gain === "number" && Number.isFinite(strip.gain)) ? strip.gain : 28;
+		var padDb = (strip && strip.pad) ? 20 : 0;
+		return (gainDb - 28) - padDb + computeMicSensitivityOffsetDb(micSpec);
+	}
+
+	function estimateSpkDirectivityQ(spkSpec) {
+		var dir = spkSpec && spkSpec.directivity;
+		if (dir && Array.isArray(dir.horizDeg) && Array.isArray(dir.vertDeg) && dir.horizDeg.length > 0 && dir.vertDeg.length > 0) {
+			var midIdx = Math.min(dir.horizDeg.length - 1, Math.floor(dir.horizDeg.length * 0.5));
+			var hDeg = Math.max(10, dir.horizDeg[midIdx] || 90);
+			var vDeg = Math.max(10, dir.vertDeg[midIdx] || 60);
+			return clamp((41253 / (hDeg * vDeg)) * 0.78, 2.0, 16.0);
+		}
+		return 2.0;
+	}
+
+	function getEffectiveWallAlpha(room, surfaceName, hz) {
+		var matId = room.surfaces[surfaceName];
+		var mat = A.getMaterial(matId);
+		var alpha = A.interpBandMap(mat.alpha, hz);
+		if (surfaceName === "floor" && room.audiencePct > 0 && matId !== "audience_seated" && matId !== "audience_standing") {
+			var audMat = A.getMaterial(room.audienceType === "seated" ? "audience_seated" : "audience_standing");
+			var audAlpha = A.interpBandMap(audMat.alpha, hz);
+			var audFrac = 0.68 * (room.audiencePct / 100);
+			alpha = alpha * (1 - audFrac) + audAlpha * audFrac;
+		}
+		return clamp(alpha, 0.005, 0.998);
+	}
+
+	function computeFirstOrderWallReflections(spk, mic, roomInfo, freqsHz, airByFreq, spkAxis) {
+		var n = freqsHz.length;
+		var energyByFreq = new Float32Array(n);
+		if (!roomInfo || roomInfo.isOutdoor) {
+			return { energyByFreq: energyByFreq, dominantWall: null, meanDelayMs: 0 };
+		}
+		var room = roomInfo.room;
+		var w = room.w;
+		var h = room.h;
+		var l = room.l;
+		var c = roomInfo.speedOfSound || 343.4;
+		var dDirect = Math.max(0.35, dist3(spk.pos, mic.pos));
+		// Room bounds: x in [-w/2, +w/2], y in [0, h], z in [-l/2, +l/2]
+		var images = [
+			{ key: "left", pos: { x: -w - spk.pos.x, y: spk.pos.y, z: spk.pos.z } },
+			{ key: "right", pos: { x: w - spk.pos.x, y: spk.pos.y, z: spk.pos.z } },
+			{ key: "floor", pos: { x: spk.pos.x, y: -spk.pos.y, z: spk.pos.z } },
+			{ key: "ceiling", pos: { x: spk.pos.x, y: 2 * h - spk.pos.y, z: spk.pos.z } },
+			{ key: "front", pos: { x: spk.pos.x, y: spk.pos.y, z: -l - spk.pos.z } },
+			{ key: "back", pos: { x: spk.pos.x, y: spk.pos.y, z: l - spk.pos.z } }
+		];
+
+		var dominantWall = null;
+		var maxWallPower = 0;
+		var totalPower = 0;
+		var weightedDelayMs = 0;
+
+		for (var i = 0; i < images.length; i++) {
+			var surfKey = images[i].key;
+			if (room.surfaces && room.surfaces[surfKey] === "open_air") continue;
+			var imgPos = images[i].pos;
+			var dk = Math.max(0.5, dist3(imgPos, mic.pos));
+			// Reflected wave arrives from imgPos at mic (upstage wall bounce hits front 0 deg of vocal mic)
+			var micIncDeg = computeAngleDegBetween(mic.pos, mic.aim, imgPos);
+			var spkAng = A.vectorToAzElDeg(imgPos.x - spk.pos.x, imgPos.y - spk.pos.y, imgPos.z - spk.pos.z, spk.aim);
+			var spkOff = A.speakerOffAxisDb(spk.speakerId, { azimuthDeg: spkAng.azDeg, elevationDeg: spkAng.elDeg, freqsHz: freqsHz });
+			var micResp = A.micResponseDb(mic.micId, { angleDeg: micIncDeg, distanceM: dk, freqsHz: freqsHz });
+			var inv4PiD2 = 1 / (4 * Math.PI * dk * dk);
+			var dtSec = Math.max(0.001, (dk - dDirect) / c);
+			var delayMs = (dk / c) * 1000;
+			var wallPower = 0;
+
+			for (var bi = 0; bi < n; bi++) {
+				var hz = freqsHz[bi];
+				var alpha = getEffectiveWallAlpha(room, surfKey, hz);
+				var refl = clamp(1 - alpha, 0.02, 0.99);
+				var airLoss = (airByFreq && airByFreq[bi] ? airByFreq[bi] : 0) * dk;
+				var combPow = 1.0 + 0.35 * Math.cos(2 * Math.PI * hz * dtSec);
+				var p = refl * Math.pow(10, (spkOff[bi] + micResp[bi] - airLoss) / 10) * inv4PiD2 * combPow;
+				energyByFreq[bi] += p;
+				wallPower += p;
+			}
+
+			if (wallPower > maxWallPower) {
+				maxWallPower = wallPower;
+				dominantWall = surfKey;
+			}
+			totalPower += wallPower;
+			weightedDelayMs += wallPower * delayMs;
+		}
+
+		// Retain spkAxis parameter compatibility without double-applying on-axis FR outside roomCouplingDb.
+		void spkAxis;
+		return {
+			energyByFreq: energyByFreq,
+			dominantWall: dominantWall,
+			meanDelayMs: totalPower > 0 ? Number((weightedDelayMs / totalPower).toFixed(2)) : 0
+		};
+	}
+
+	function computeRoomModalBoostDb(roomInfo, hz) {
+		if (!roomInfo || roomInfo.isOutdoor || !Array.isArray(roomInfo.modes) || roomInfo.modes.length === 0 || !(hz > 0)) {
+			return 0;
+		}
+		var alphaBarMid = 0.3;
+		if (roomInfo.roomConstant && roomInfo.surfaceArea > 0) {
+			var rc500 = roomInfo.roomConstant[500] != null ? roomInfo.roomConstant[500] : 100;
+			var rc1000 = roomInfo.roomConstant[1000] != null ? roomInfo.roomConstant[1000] : rc500;
+			var rcMid = (rc500 + rc1000) * 0.5;
+			alphaBarMid = rcMid / Math.max(1, roomInfo.surfaceArea + rcMid);
+		} else if (roomInfo.rt60Mid > 0 && roomInfo.volume > 0 && roomInfo.surfaceArea > 0) {
+			alphaBarMid = (0.161 * roomInfo.volume) / Math.max(1, roomInfo.surfaceArea * roomInfo.rt60Mid);
+		}
+		var liveFactor = clamp(1 - alphaBarMid, 0.1, 0.95);
+		var sigmaOct = 0.08;
+		var denom = 2 * sigmaOct * sigmaOct;
+		var sum = 0;
+
+		for (var i = 0; i < roomInfo.modes.length; i++) {
+			var mode = roomInfo.modes[i];
+			if (!mode || !(mode.hz > 0)) continue;
+			var octDist = Math.log2(hz / mode.hz);
+			if (Math.abs(octDist) > 0.4) continue;
+			var wType = mode.type === "axial" ? 1.0 : mode.type === "tangential" ? 0.55 : 0.25;
+			sum += wType * 1.8 * liveFactor * Math.exp(-(octDist * octDist) / denom);
+		}
+
+		return clamp(sum, 0, 4.5 * liveFactor);
+	}
+
 	function computeFeedbackMatrix(scene, strips, busMasters, ringDrillActive, opts) {
 		var o = opts && typeof opts === "object" ? opts : {};
 		var sc = scene && scene.speakers ? scene : createDefaultAcousticScene(scene && scene.room ? scene.room : "club", strips);
@@ -17647,9 +17878,11 @@ SF.acoustics = SF.acoustics || {};
 
 		var airByFreq = new Float32Array(geqFreqs.length);
 		var rcByFreq = new Float32Array(geqFreqs.length);
+		var modalByFreq = new Float32Array(geqFreqs.length);
 		for (var fi = 0; fi < geqFreqs.length; fi++) {
 			airByFreq[fi] = A.airAbsDbPerM(geqFreqs[fi], roomInfo.room.tempC, roomInfo.room.humidityPct);
 			rcByFreq[fi] = roomInfo.isOutdoor ? 1e9 : A.interpBandMap(roomInfo.roomConstant, geqFreqs[fi]);
+			modalByFreq[fi] = computeRoomModalBoostDb(roomInfo, geqFreqs[fi]);
 		}
 
 		// Precompute speaker on-axis FR arrays
@@ -17659,14 +17892,62 @@ SF.acoustics = SF.acoustics || {};
 			if (!spkAxisCache[sid]) spkAxisCache[sid] = A.speakerAxisResponse(sid, geqFreqs);
 		}
 
+		var micCount = Math.min(24, sc.mics.length);
+		var hasStrips = Array.isArray(strips) && strips.length > 0;
+
+		// Count active open microphones per bus (gain-weighted effective NOM matches Yamaha/Don Davis:
+		// equal-gain mics yield exact 1, 2, 4 -> +0, +3.0, +6.0 dB; -24 dB idle mics add negligible penalty).
+		var nomByBus = {};
+		var maxNom = 1;
+		for (var ns = 0; ns < sc.speakers.length; ns++) {
+			var nbk = sc.speakers[ns].bus || "LR";
+			if (Object.prototype.hasOwnProperty.call(nomByBus, nbk)) continue;
+			if (!isPatchOutputActive(nbk)) { nomByBus[nbk] = 0; continue; }
+			var nbm = bmMap[nbk];
+			if (nbm && (nbm.mute || (typeof nbm.fader === "number" && nbm.fader <= -58))) {
+				nomByBus[nbk] = 0;
+				continue;
+			}
+			var micEffGains = [];
+			var maxMicGain = -Infinity;
+			for (var nm = 0; nm < micCount; nm++) {
+				var nMic = sc.mics[nm];
+				var nStripId = nMic.stripId != null ? nMic.stripId : nm;
+				if (!isPatchInputActive(nStripId)) continue;
+				var nStrip = hasStrips ? strips[nStripId] : null;
+				if (nStrip && nStrip.mute) continue;
+				var nSendDb = computeEffectiveBusSendDb(nStrip, nbk);
+				if (!Number.isFinite(nSendDb) || nSendDb <= -58) continue;
+				var nEffGain = nSendDb + computeStripPreampLoopDb(nStrip, A.getMic(nMic.micId));
+				micEffGains.push(nEffGain);
+				if (nEffGain > maxMicGain) maxMicGain = nEffGain;
+			}
+			if (micEffGains.length === 0) {
+				nomByBus[nbk] = 0;
+			} else {
+				var nomSum = 0;
+				for (var ng = 0; ng < micEffGains.length; ng++) {
+					nomSum += Math.pow(10, (micEffGains[ng] - maxMicGain) / 10);
+				}
+				nomByBus[nbk] = Math.max(1, nomSum);
+				if (nomByBus[nbk] > maxNom) maxNom = nomByBus[nbk];
+			}
+		}
+
 		var entries = [];
 		var worstLoopDb = -96;
 		var worstFeedbackHz = feedbackHz;
 		var worstMicStripId = 3;
 		var worstSpeakerId = sc.speakers[4] ? sc.speakers[4].id : (sc.speakers[0] ? sc.speakers[0].id : "M1-Wedge1");
-
-		var micCount = Math.min(24, sc.mics.length);
-		var hasStrips = Array.isArray(strips) && strips.length > 0;
+		var worstBus = null;
+		var worstWallSharePct = 0;
+		var perStripWorstLoopDb = new Array(Math.max(24, micCount));
+		var perStripWallSharePct = new Array(Math.max(24, micCount));
+		for (var pi = 0; pi < perStripWorstLoopDb.length; pi++) {
+			perStripWorstLoopDb[pi] = -96;
+			perStripWallSharePct[pi] = 0;
+		}
+		var mfpDelayMs = roomInfo.isOutdoor ? 0 : (((4 * roomInfo.volume) / Math.max(1, roomInfo.surfaceArea)) / c) * 1000;
 
 		for (var sIdx = 0; sIdx < sc.speakers.length; sIdx++) {
 			var spk = sc.speakers[sIdx];
@@ -17678,7 +17959,11 @@ SF.acoustics = SF.acoustics || {};
 			var busGeq = resolveGeqCutsForBus(busKey, bmMap, legacyGeqCuts, m1GeqCuts);
 			var spkSpec = A.getSpeaker(spk.speakerId);
 			var spkAxis = spkAxisCache[spk.speakerId];
+			var spkQ = estimateSpkDirectivityQ(spkSpec);
 			var spkRefGainDb = (spkSpec.sensitivityDb1W1m - 98) + (spk.gainDb || 0) + 10 * Math.log10(Math.max(5, spk.powerW || 25) / 25);
+			var busNom = Math.max(1, nomByBus[busKey] || 1);
+			var busNomInt = Math.max(1, Math.round(busNom));
+			var nomPenaltyDb = 10 * Math.log10(busNom);
 
 			for (var mIdx = 0; mIdx < micCount; mIdx++) {
 				var mic = sc.mics[mIdx];
@@ -17692,26 +17977,37 @@ SF.acoustics = SF.acoustics || {};
 				var sendDb = computeEffectiveBusSendDb(strip, busKey);
 				if (!Number.isFinite(sendDb) || sendDb <= -58) continue;
 
+				var micSpec = A.getMic(mic.micId);
+				var micQ = getMicDirectivityQ(micSpec);
+				var preampLoopDb = computeStripPreampLoopDb(strip, micSpec);
 				var d = Math.max(0.35, dist3(spk.pos, mic.pos));
-				var distLossDb = 20 * Math.log10(d);
+				var inv4PiD2 = 1 / (4 * Math.PI * d * d);
 				var spkAng = A.vectorToAzElDeg(mic.pos.x - spk.pos.x, mic.pos.y - spk.pos.y, mic.pos.z - spk.pos.z, spk.aim);
 				var spkOff = A.speakerOffAxisDb(spk.speakerId, { azimuthDeg: spkAng.azDeg, elevationDeg: spkAng.elDeg, freqsHz: geqFreqs });
 				var micIncDeg = computeAngleDegBetween(mic.pos, mic.aim, spk.pos);
 				var micResp = A.micResponseDb(mic.micId, { angleDeg: micIncDeg, distanceM: d, freqsHz: geqFreqs });
+				var reflRes = computeFirstOrderWallReflections(spk, mic, roomInfo, geqFreqs, airByFreq, spkAxis);
 
 				var delayMs = Number(((d / c) * 1000).toFixed(2));
-				// Calibrated electro-acoustic loop constant: typical stage vocal mic w/ wedge at 180° null
-				// at -10 dB send & 0 dB master sits around +6 to +12 dB GBF safety margin until pushed/drilled.
-				var loopBaseDb = sendDb + (bm.fader || 0) + spkRefGainDb + 2.5;
+				// Calibrated electro-acoustic loop constant: nominal club rig (gain=28, fader=0, M1=-10)
+				// sits around +8.6 dB GBF; pushing preamp +16..+24 dB or ring drill crosses 0 dB GBF.
+				var loopBaseDb = preampLoopDb + sendDb + (bm.fader || 0) + spkRefGainDb + nomPenaltyDb + FEEDBACK_K_CAL_DB;
 				var bandGainsDb = new Array(geqFreqs.length);
 				var pairPeakDb = -96;
 				var pairPeakHz = feedbackHz;
+				var peakDir = 0;
+				var peakRefl = 0;
+				var peakRev = 0;
 
 				for (var bi = 0; bi < geqFreqs.length; bi++) {
 					var hz = geqFreqs[bi];
 					var airLoss = airByFreq[bi] * d;
 					var rc = rcByFreq[bi];
-					var revBoostDb = roomInfo.isOutdoor ? 0 : 10 * Math.log10(1 + (4 * Math.PI * d * d) / Math.max(1, rc));
+					var eDir = Math.pow(10, (spkOff[bi] + micResp[bi] - airLoss) / 10) * inv4PiD2;
+					var eRefl = reflRes.energyByFreq[bi];
+					var micFrLin = Math.pow(10, A.interpPointsDb(micSpec.fr, hz) / 10);
+					var eRev = roomInfo.isOutdoor ? 0 : (4 / Math.max(1, rc)) * (1 / spkQ) * (1 / micQ) * micFrLin;
+					var roomCouplingDb = 10 * Math.log10(Math.max(1e-12, 4 * Math.PI * (eDir + eRefl + eRev))) + spkAxis[bi] + modalByFreq[bi];
 					var eqDb = stripEqDbAt(strip, hz);
 					var geqDb = lookupGeqDb(busGeq, hz);
 					// Physical resonant room/wedge mode emphasized during the ring-out drill around feedbackHz
@@ -17720,12 +18016,34 @@ SF.acoustics = SF.acoustics || {};
 						var octDist = Math.log2(hz / feedbackHz);
 						drillModeDb = 5.5 + 11.5 * Math.exp(-octDist * octDist * 38.0);
 					}
-					var gDb = loopBaseDb - distLossDb - airLoss + spkAxis[bi] + spkOff[bi] + micResp[bi] + revBoostDb + eqDb + geqDb + drillModeDb;
+					var gDb = loopBaseDb + roomCouplingDb + eqDb + geqDb + drillModeDb;
 					bandGainsDb[bi] = Number(gDb.toFixed(2));
 					if (gDb > pairPeakDb) {
 						pairPeakDb = gDb;
 						pairPeakHz = hz;
+						peakDir = eDir;
+						peakRefl = eRefl;
+						peakRev = eRev;
 					}
+				}
+
+				var pTot = Math.max(1e-12, peakDir + peakRefl + peakRev);
+				var wallSharePct = roomInfo.isOutdoor
+					? 0
+					: Number(clamp(((peakRefl + peakRev) / pTot) * 100, 0, 100).toFixed(1));
+				var dominantPath = peakDir >= peakRefl && peakDir >= peakRev
+					? "direct"
+					: peakRefl >= peakRev
+						? "wall_reflection"
+						: "reverb_field";
+				var reflDelayMs = reflRes.meanDelayMs > 0 ? reflRes.meanDelayMs : delayMs;
+				var roundTripDelayMs = roomInfo.isOutdoor
+					? delayMs
+					: Number(((peakDir * delayMs + peakRefl * reflDelayMs + peakRev * Math.max(delayMs, mfpDelayMs)) / pTot).toFixed(2));
+
+				if (pairPeakDb > perStripWorstLoopDb[stripId]) {
+					perStripWorstLoopDb[stripId] = Number(pairPeakDb.toFixed(2));
+					perStripWallSharePct[stripId] = wallSharePct;
 				}
 
 				if (pairPeakDb > -36) {
@@ -17738,8 +18056,14 @@ SF.acoustics = SF.acoustics || {};
 						stripId: stripId,
 						distanceM: Number(d.toFixed(2)),
 						delayMs: delayMs,
+						roundTripDelayMs: roundTripDelayMs,
 						peakGainDb: Number(pairPeakDb.toFixed(2)),
 						peakHz: pairPeakHz,
+						dominantPath: dominantPath,
+						dominantWall: reflRes.dominantWall,
+						wallReflectionSharePct: wallSharePct,
+						preampLoopDb: Number(preampLoopDb.toFixed(2)),
+						nom: busNomInt,
 						bandGainsDb: bandGainsDb
 					});
 				}
@@ -17748,20 +18072,44 @@ SF.acoustics = SF.acoustics || {};
 					worstFeedbackHz = pairPeakHz;
 					worstMicStripId = stripId;
 					worstSpeakerId = spk.id;
+					worstBus = busKey;
+					worstWallSharePct = wallSharePct;
 				}
 			}
 		}
 
 		entries.sort(function (a, b) { return b.peakGainDb - a.peakGainDb; });
+		var topModes = entries.slice(0, 3).map(function (e) {
+			return {
+				speakerId: e.speakerId,
+				bus: e.bus,
+				micId: e.micId,
+				stripId: e.stripId,
+				peakHz: e.peakHz,
+				peakGainDb: e.peakGainDb,
+				loopGain: Number(clamp(Math.pow(10, e.peakGainDb / 20), 0.01, 2.0).toFixed(3)),
+				dominantPath: e.dominantPath,
+				dominantWall: e.dominantWall,
+				wallReflectionSharePct: e.wallReflectionSharePct,
+				roundTripDelayMs: e.roundTripDelayMs
+			};
+		});
+		var worstNom = Math.max(1, Math.round(worstBus && nomByBus[worstBus] ? nomByBus[worstBus] : maxNom));
+
 		return {
 			freqsHz: geqFreqs.slice(),
 			entries: entries.slice(0, 48),
+			topModes: topModes,
 			worstLoopDb: Number(worstLoopDb.toFixed(2)),
 			worstLoopGain: Number(clamp(Math.pow(10, worstLoopDb / 20), 0.01, 2.0).toFixed(3)),
 			gbfDb: Number(clamp(-worstLoopDb, -18, 48).toFixed(1)),
 			worstFeedbackHz: worstFeedbackHz,
 			worstMicStripId: worstMicStripId,
-			worstSpeakerId: worstSpeakerId
+			worstSpeakerId: worstSpeakerId,
+			nom: worstNom,
+			wallReflectionSharePct: worstWallSharePct,
+			perStripWorstLoopDb: perStripWorstLoopDb,
+			perStripWallSharePct: perStripWallSharePct
 		};
 	}
 
@@ -17958,7 +18306,8 @@ SF.acoustics = SF.acoustics || {};
 
 		var perMic = scene.mics.map(function (m, idx) {
 			var micSpec = A.getMic(m.micId);
-			var s = strips[m.stripId != null ? m.stripId : idx];
+			var sId = m.stripId != null ? m.stripId : idx;
+			var s = strips[sId];
 			var proxArr = A.micResponseDb(m.micId, { angleDeg: 0, distanceM: m.sourceDistM || 0.15, freqsHz: [80, 1000] });
 			var refArr = A.micResponseDb(m.micId, { angleDeg: 0, distanceM: 0.5, freqsHz: [80, 1000] });
 			var proxBoost80Db = Number((proxArr[0] - refArr[0]).toFixed(1));
@@ -17966,17 +18315,42 @@ SF.acoustics = SF.acoustics || {};
 			for (var src = 0; src < 24; src++) {
 				if (src !== idx && bleed.db[src][idx] > maxBleedInto) maxBleedInto = bleed.db[src][idx];
 			}
+			var stripLoopDb = (fb.perStripWorstLoopDb && fb.perStripWorstLoopDb[sId] != null) ? fb.perStripWorstLoopDb[sId] : -96;
+			var micGbfDb = stripLoopDb > -90 ? Number(clamp(-stripLoopDb, -18, 48).toFixed(1)) : 48;
+			var micWallShare = (stripLoopDb > -90 && fb.perStripWallSharePct && fb.perStripWallSharePct[sId] != null)
+				? fb.perStripWallSharePct[sId]
+				: 0;
 			return {
-				stripId: m.stripId != null ? m.stripId : idx,
+				stripId: sId,
 				micId: m.micId,
 				pattern: micSpec.pattern,
 				name: (s && s.name) || micSpec.name,
 				proximityBoost80HzDb: proxBoost80Db,
 				maxBleedInDb: Number(maxBleedInto.toFixed(1)),
 				selfNoiseDbA: micSpec.selfNoiseDbA,
-				maxSplDb: micSpec.maxSplDb
+				maxSplDb: micSpec.maxSplDb,
+				gbfDb: micGbfDb,
+				sensitivityDbvPa: computeMicSensitivityDbvPa(micSpec),
+				directivityQ: getMicDirectivityQ(micSpec),
+				wallReflectionSharePct: micWallShare
 			};
 		});
+
+		// Yamaha Sound Reinforcement Handbook / Don Davis PAG & NAG diagnostics
+		var worstMic = scene.mics.find(function (m) { return m.stripId === fb.worstMicStripId; }) || scene.mics[3] || scene.mics[0];
+		var worstSpk = scene.speakers.find(function (sp) { return sp.id === fb.worstSpeakerId; }) || scene.speakers[4] || scene.speakers[0];
+		var fohPos = (scene.listeners && scene.listeners.foh) || { x: 0, y: 1.65, z: Math.max(1, scene.room.l * 0.25) };
+		var d0 = Math.max(0.03, (worstMic && worstMic.sourceDistM) || 0.15);
+		var d1 = (worstSpk && worstMic) ? Math.max(0.25, dist3(worstSpk.pos, worstMic.pos)) : 1.8;
+		var d2 = worstSpk ? Math.max(0.5, dist3(worstSpk.pos, fohPos)) : 8.0;
+		var worstSrcPos = worstMic ? getSourcePosFromMic(worstMic, strips[worstMic.stripId]) : { x: 0, y: 1.6, z: -4.0 };
+		var ds = Math.max(0.5, dist3(worstSrcPos, fohPos));
+		var eadM = 1.2;
+		var nom = Math.max(1, fb.nom || 1);
+		var fsm = 6;
+		var pagDb = Number((20 * Math.log10((d1 * ds) / Math.max(1e-4, d0 * d2)) - 10 * Math.log10(nom) - fsm).toFixed(1));
+		var nagDb = Number((20 * Math.log10(ds / eadM)).toFixed(1));
+		var pagMinusNagDb = Number((pagDb - nagDb).toFixed(1));
 
 		var loopGain = Number(clamp(fb.worstLoopGain, 0.02, 1.45).toFixed(3));
 		var gbfDb = fb.gbfDb;
@@ -18014,6 +18388,13 @@ SF.acoustics = SF.acoustics || {};
 			worstFeedbackHz: fb.worstFeedbackHz,
 			worstMicStripId: fb.worstMicStripId,
 			worstSpeakerId: fb.worstSpeakerId,
+			nom: nom,
+			wallReflectionSharePct: fb.wallReflectionSharePct,
+			pagDb: pagDb,
+			nagDb: nagDb,
+			pagMinusNagDb: pagMinusNagDb,
+			eadM: eadM,
+			topModes: fb.topModes,
 			perMic: perMic,
 			perListener: {
 				foh: fohRes,
@@ -18029,6 +18410,12 @@ SF.acoustics = SF.acoustics || {};
 
 	A.isSendPre = isSendPre;
 	A.isSendAssigned = isSendAssigned;
+	A.getMicDirectivityQ = getMicDirectivityQ;
+	A.computeMicSensitivityOffsetDb = computeMicSensitivityOffsetDb;
+	A.computeMicSensitivityDbvPa = computeMicSensitivityDbvPa;
+	A.computeStripPreampLoopDb = computeStripPreampLoopDb;
+	A.computeFirstOrderWallReflections = computeFirstOrderWallReflections;
+	A.computeRoomModalBoostDb = computeRoomModalBoostDb;
 	A.computeEffectiveBusSendDb = computeEffectiveBusSendDb;
 	A.computeEffectiveBusDriveDb = computeEffectiveBusDriveDb;
 	A.createDefaultAcousticScene = createDefaultAcousticScene;
@@ -20982,10 +21369,139 @@ var WebAudioMixerEngine = (function () {
 		return /^M\d/.test(String(busKey || ""));
 	}
 
+	function computePreampDeltaDb(s) {
+		var gainDb = (s && typeof s.gain === "number" && Number.isFinite(s.gain)) ? s.gain : 28;
+		var padDb = (s && s.pad) ? 20 : 0;
+		return gainDb - 28 - padDb;
+	}
+
 	function computePreampGainLin(s) {
-		if (!s || typeof s.gain !== "number" || !Number.isFinite(s.gain)) return 1.0;
-		if (s.gain === 28) return 1.0;
-		return clamp(dbToLin((s.gain - 28) * 1.45), 0.01, 32.0);
+		if (!s) return 1.0;
+		var deltaDb = computePreampDeltaDb(s);
+		if (Math.abs(deltaDb) < 1e-9) return 1.0;
+		return clamp(dbToLin(deltaDb), 0.005, 45.0);
+	}
+
+	function softClipSample(x, kneeStart, maxOut) {
+		var k = (typeof kneeStart === "number" && Number.isFinite(kneeStart)) ? clamp(kneeStart, 0.1, 0.99) : 0.85;
+		var m = (typeof maxOut === "number" && Number.isFinite(maxOut)) ? clamp(maxOut, k + 0.01, 1.0) : 0.98;
+		var v = Number(x) || 0;
+		var ax = Math.abs(v);
+		if (ax <= k) return v;
+		var span = m - k;
+		return (v < 0 ? -1 : 1) * (k + span * Math.tanh((ax - k) / span));
+	}
+
+	function makeSoftClipCurve(kneeStart, maxOut) {
+		var k = (typeof kneeStart === "number" && Number.isFinite(kneeStart)) ? clamp(kneeStart, 0.1, 0.99) : 0.85;
+		var m = (typeof maxOut === "number" && Number.isFinite(maxOut)) ? clamp(maxOut, k + 0.01, 1.0) : 0.98;
+		var len = 1025;
+		var curve = new Float32Array(len);
+		var mid = (len - 1) * 0.5;
+		for (var i = 0; i < len; i++) {
+			var x = (i - mid) / mid;
+			curve[i] = softClipSample(x, k, m);
+		}
+		return curve;
+	}
+
+	function computeFeedbackRegime(loopGain) {
+		var lg = Number.isFinite(Number(loopGain)) ? Number(loopGain) : 0;
+		if (lg < 0.55) {
+			return { regime: "clean", loopFeedbackGain: 0, q: 6, oscSeedAmp: 0 };
+		}
+		if (lg < 0.96) {
+			var tPre = (lg - 0.55) / (0.96 - 0.55);
+			return {
+				regime: "pre_ring",
+				loopFeedbackGain: Number((0.08 + tPre * 0.54).toFixed(3)),
+				q: Number((6 + tPre * 18).toFixed(2)),
+				oscSeedAmp: 0
+			};
+		}
+		var tHowl = clamp((lg - 0.96) / 0.49, 0, 1);
+		return {
+			regime: "howl",
+			loopFeedbackGain: Number((0.68 + tHowl * 0.20).toFixed(3)),
+			q: Number((24 + tHowl * 10).toFixed(2)),
+			oscSeedAmp: Number((0.015 + tHowl * 0.095).toFixed(4))
+		};
+	}
+
+	var MIC_Q_BY_PATTERN = {
+		omni: 1.0,
+		cardioid: 3.0,
+		supercardioid: 3.7,
+		hypercardioid: 4.0,
+		fig8: 3.0,
+		figure8: 3.0
+	};
+
+	function getMicDirectivityQForStrip(scene, stripIdx) {
+		var A = SF.acoustics;
+		var micEntry = null;
+		if (scene && Array.isArray(scene.mics)) {
+			for (var i = 0; i < scene.mics.length; i++) {
+				if (scene.mics[i] && scene.mics[i].stripId === stripIdx) {
+					micEntry = scene.mics[i];
+					break;
+				}
+			}
+			if (!micEntry) micEntry = scene.mics[stripIdx];
+		}
+		var micId = (micEntry && micEntry.micId) || "sm58";
+		var micSpec = (A && typeof A.getMic === "function") ? A.getMic(micId) : null;
+		if (A && typeof A.getMicDirectivityQ === "function" && micSpec) {
+			var qVal = Number(A.getMicDirectivityQ(micSpec));
+			if (Number.isFinite(qVal) && qVal > 0) return qVal;
+		}
+		var pattern = (micSpec && micSpec.pattern) ? String(micSpec.pattern).toLowerCase() : "cardioid";
+		return MIC_Q_BY_PATTERN[pattern] || 3.0;
+	}
+
+	function computeRoomLiveliness(scene) {
+		if (!scene || !scene.room) return { isOutdoor: false, liveliness: 0.5 };
+		if (scene.room.openAir) return { isOutdoor: true, liveliness: 0 };
+		var isOutdoor = false;
+		var alphaBar = 0.3;
+		if (SF.acoustics && typeof SF.acoustics.computeRoom === "function") {
+			var info = SF.acoustics.computeRoom(scene.room);
+			if (info) {
+				isOutdoor = Boolean(info.isOutdoor);
+				if (isOutdoor) return { isOutdoor: true, liveliness: 0 };
+				if (typeof info.alphaBar === "number" && Number.isFinite(info.alphaBar)) {
+					alphaBar = info.alphaBar;
+				} else if (info.roomConstant && info.surfaceArea > 0) {
+					var rcMid = ((Number(info.roomConstant[500]) || 0) + (Number(info.roomConstant[1000]) || 0)) * 0.5;
+					if (rcMid > 0) alphaBar = rcMid / (info.surfaceArea + rcMid);
+				}
+			}
+		}
+		return { isOutdoor: isOutdoor, liveliness: clamp(1 - alphaBar, 0.1, 0.95) };
+	}
+
+	function synthesizeRoomPickupStereo(sampleRate, durationSec, seed) {
+		var sr = Math.max(8000, Math.round(Number(sampleRate) || 48000));
+		var dur = clamp(Number(durationSec) || 2.0, 0.2, 8.0);
+		var outLen = Math.max(64, Math.round(dur * sr));
+		var fadeSamples = Math.min(Math.floor(outLen / 4), Math.max(32, Math.round(0.15 * sr)));
+		var rawLen = outLen + fadeSamples;
+		var baseSeed = Number.isFinite(Number(seed)) ? (Math.floor(Number(seed)) >>> 0) : 9901;
+		var rngL = ambMulberry32(baseSeed ^ 0x1F2E3D4C);
+		var rngR = ambMulberry32(baseSeed ^ 0x5B6A7988);
+		var rawL = ambPinkNoise(rawLen, rngL);
+		var rawR = ambPinkNoise(rawLen, rngR);
+		var hpC = ambBiquadCoeffs("highpass", 65, Math.SQRT1_2, 0, sr);
+		var lpC = ambBiquadCoeffs("lowpass", Math.min(4500, sr * 0.42), Math.SQRT1_2, 0, sr);
+		ambApplyBiquadLoopInPlace(rawL, hpC);
+		ambApplyBiquadLoopInPlace(rawR, hpC);
+		ambApplyBiquadLoopInPlace(rawL, lpC);
+		ambApplyBiquadLoopInPlace(rawR, lpC);
+		ambApplyDcBlockerInPlace(rawL, sr);
+		ambApplyDcBlockerInPlace(rawR, sr);
+		var looped = ambEqualPowerCrossfade(rawL, rawR, outLen, fadeSamples);
+		ambNormalizeStereo(looped.left, looped.right, -10.0, -1.0);
+		return { left: looped.left, right: looped.right, sampleRate: sr };
 	}
 
 	function computeStripGainLin(s, anyPafl, scale) {
@@ -21616,6 +22132,7 @@ var WebAudioMixerEngine = (function () {
 		var m1Master = busMasters.M1 || { fader: -60, mute: true, geqEnabled: false, geqCuts: {} };
 		var mtx1Master = busMasters.MTX1 || { fader: -60, mute: true, delayEnabled: false, delayMs: 0 };
 		var activeStrips = 0;
+		var preampClippedStrips = [];
 
 		for (var i = 0; i < Math.min(NUM_STRIPS, strips.length); i++) {
 			var s = strips[i];
@@ -21648,10 +22165,32 @@ var WebAudioMixerEngine = (function () {
 
 			// Preamp gain (head of strip chain, before polarity/HPF/PEQ/gate/comp/sends/PAFL)
 			var preampLin = computePreampGainLin(s);
+			var stripPreampPeak = 0;
 			if (preampLin !== 1.0) {
 				for (var pgi = 0; pgi < n; pgi++) {
-					cL[pgi] *= preampLin;
-					cR[pgi] *= preampLin;
+					var vl = cL[pgi] * preampLin;
+					var vr = cR[pgi] * preampLin;
+					var al = Math.abs(vl);
+					var ar = Math.abs(vr);
+					if (al > stripPreampPeak) stripPreampPeak = al;
+					if (ar > stripPreampPeak) stripPreampPeak = ar;
+					cL[pgi] = vl;
+					cR[pgi] = vr;
+				}
+			} else {
+				for (var pgc = 0; pgc < n; pgc++) {
+					var alc = Math.abs(cL[pgc]);
+					var arc = Math.abs(cR[pgc]);
+					if (alc > stripPreampPeak) stripPreampPeak = alc;
+					if (arc > stripPreampPeak) stripPreampPeak = arc;
+				}
+			}
+			// AnalogIQ soft-clipping knee above 0.95 peak (transparent on normal -18 dBFS signals)
+			if (stripPreampPeak > 0.95) {
+				preampClippedStrips.push(i);
+				for (var sci = 0; sci < n; sci++) {
+					cL[sci] = softClipSample(cL[sci], 0.85, 0.98);
+					cR[sci] = softClipSample(cR[sci], 0.85, 0.98);
 				}
 			}
 
@@ -21882,7 +22421,8 @@ var WebAudioMixerEngine = (function () {
 				durationSec: n / sr,
 				ambienceEnabled: ambEnabled,
 				ambienceProfile: ambEnabled ? ambProfile : null,
-				ambienceLevelDb: ambEnabled ? ambLevelDb : null
+				ambienceLevelDb: ambEnabled ? ambLevelDb : null,
+				preampClippedStrips: preampClippedStrips
 			}
 		};
 	}
@@ -22145,9 +22685,12 @@ var WebAudioMixerEngine = (function () {
 	SF.engineHelpers = {
 		isSendPre: isSendPre,
 		isSendAssigned: isSendAssigned,
+		computePreampDeltaDb: computePreampDeltaDb,
 		computePreampGainLin: computePreampGainLin,
 		computeStripGainLin: computeStripGainLin,
 		computeSendGainLin: computeSendGainLin,
+		computeFeedbackRegime: computeFeedbackRegime,
+		makeSoftClipCurve: makeSoftClipCurve,
 		AMBIENCE_PROFILES: AMBIENCE_PROFILES,
 		synthesizeAmbienceStereo: synthesizeAmbienceStereo
 	};
@@ -22184,6 +22727,12 @@ var WebAudioMixerEngine = (function () {
 			this.feedbackOsc = null;
 			this.feedbackFilter = null;
 			this.feedbackGain = null;
+			this.fbDelay = null;
+			this.fbRes1 = null;
+			this.fbRes2 = null;
+			this.fbSoftClip = null;
+			this.fbLoopGain = null;
+			this._roomPickupSource = null;
 			this.chains = [];
 			this.enabled = false;
 
@@ -22367,23 +22916,80 @@ var WebAudioMixerEngine = (function () {
 			paflBus.connect(roomPostBus);
 			this.paflBus = paflBus;
 
-			// Dynamic Larsen feedback resonator
+			// Dynamic Larsen feedback resonator + multi-mode room-reflection feedback loop
 			var fbOsc = ctx.createOscillator();
 			fbOsc.type = "sine";
 			fbOsc.frequency.value = feedbackHz || 2500;
 			var fbFilter = ctx.createBiquadFilter();
 			fbFilter.type = "bandpass";
 			fbFilter.frequency.value = feedbackHz || 2500;
-			fbFilter.Q.value = 8.0;
+			fbFilter.Q.value = 6.0;
 			var fbGain = ctx.createGain();
 			fbGain.gain.value = 0;
 			fbOsc.connect(fbFilter);
 			fbFilter.connect(fbGain);
-			fbGain.connect(roomInBus);
+
+			if (typeof ctx.createDelay === "function" && typeof ctx.createWaveShaper === "function") {
+				var fbDelay = ctx.createDelay(0.15);
+				fbDelay.delayTime.value = 0.016;
+				var maxFbFreq = Math.min(14000, (ctx.sampleRate || 48000) * 0.44);
+				var initFbHz = clamp(feedbackHz || 2500, 40, maxFbFreq);
+				var fbRes1 = ctx.createBiquadFilter();
+				fbRes1.type = "bandpass";
+				fbRes1.frequency.value = initFbHz;
+				fbRes1.Q.value = 6.0;
+				var fbRes2 = ctx.createBiquadFilter();
+				fbRes2.type = "bandpass";
+				fbRes2.frequency.value = clamp(initFbHz * 0.5, 40, maxFbFreq);
+				fbRes2.Q.value = 6.0;
+				var fbSoftClip = ctx.createWaveShaper();
+				try { fbSoftClip.curve = makeSoftClipCurve(0.75, 0.92); } catch {}
+				try { fbSoftClip.oversample = "2x"; } catch {}
+				var fbLoopGain = ctx.createGain();
+				fbLoopGain.gain.value = 0;
+
+				roomPostBus.connect(fbDelay);
+				fbGain.connect(fbDelay);
+				fbDelay.connect(fbRes1);
+				fbDelay.connect(fbRes2);
+				fbRes1.connect(fbSoftClip);
+				fbRes2.connect(fbSoftClip);
+				fbSoftClip.connect(fbLoopGain);
+				fbLoopGain.connect(roomInBus);
+
+				this.fbDelay = fbDelay;
+				this.fbRes1 = fbRes1;
+				this.fbRes2 = fbRes2;
+				this.fbSoftClip = fbSoftClip;
+				this.fbLoopGain = fbLoopGain;
+			} else {
+				fbGain.connect(roomInBus);
+				this.fbDelay = null;
+				this.fbRes1 = null;
+				this.fbRes2 = null;
+				this.fbSoftClip = null;
+				this.fbLoopGain = null;
+			}
 			fbOsc.start();
 			this.feedbackOsc = fbOsc;
 			this.feedbackFilter = fbFilter;
 			this.feedbackGain = fbGain;
+
+			// Shared looping pink-filtered room-pickup floor (feeds each open mic before preamp/gate/EQ/comp)
+			this._roomPickupSource = null;
+			if (typeof ctx.createBuffer === "function" && typeof ctx.createBufferSource === "function") {
+				try {
+					var rpPcm = synthesizeRoomPickupStereo(ctx.sampleRate, 2.0, 9901);
+					var rpBuf = stereoPcmToAudioBuffer(ctx, rpPcm);
+					var rpSrc = ctx.createBufferSource();
+					rpSrc.buffer = rpBuf;
+					rpSrc.loop = true;
+					try { rpSrc.start(); } catch {}
+					this._roomPickupSource = rpSrc;
+				} catch {
+					this._roomPickupSource = null;
+				}
+			}
 
 			// Light background venue ambience -> room-aware filter -> ambienceGain -> roomInBus
 			// (passes through 3D room IR convolver; never enters per-strip stripAnalyser meters or strip gates)
@@ -22430,12 +23036,31 @@ var WebAudioMixerEngine = (function () {
 			var sourceInput = ctx.createGain();
 			sourceInput.gain.value = 1.0;
 
+			var roomPickupGain = null;
+			if (this._roomPickupSource) {
+				roomPickupGain = ctx.createGain();
+				roomPickupGain.gain.value = 0;
+				try {
+					this._roomPickupSource.connect(roomPickupGain);
+					roomPickupGain.connect(sourceInput);
+				} catch {
+					roomPickupGain = null;
+				}
+			}
+
 			var mLo = ctx.createBiquadFilter(); mLo.type = "lowshelf"; mLo.frequency.value = 120;
 			var mMd = ctx.createBiquadFilter(); mMd.type = "peaking"; mMd.frequency.value = 1000; mMd.Q.value = 0.9;
 			var mHi = ctx.createBiquadFilter(); mHi.type = "highshelf"; mHi.frequency.value = 4800;
 
 			var preampGain = ctx.createGain();
 			preampGain.gain.value = computePreampGainLin(s);
+
+			var preampClipper = null;
+			if (typeof ctx.createWaveShaper === "function") {
+				preampClipper = ctx.createWaveShaper();
+				try { preampClipper.curve = makeSoftClipCurve(0.85, 0.98); } catch {}
+				try { preampClipper.oversample = "2x"; } catch {}
+			}
 
 			var polarityGain = ctx.createGain();
 			polarityGain.gain.value = s.polarity ? -1 : 1;
@@ -22497,7 +23122,12 @@ var WebAudioMixerEngine = (function () {
 			mLo.connect(mMd);
 			mMd.connect(mHi);
 			mHi.connect(preampGain);
-			preampGain.connect(polarityGain);
+			if (preampClipper) {
+				preampGain.connect(preampClipper);
+				preampClipper.connect(polarityGain);
+			} else {
+				preampGain.connect(polarityGain);
+			}
 			polarityGain.connect(hpf);
 			hpf.connect(peqFilters[0]);
 			peqFilters[0].connect(peqFilters[1]);
@@ -22527,8 +23157,10 @@ var WebAudioMixerEngine = (function () {
 			var chain = {
 				sourceNode: null,
 				sourceInput: sourceInput,
+				roomPickupGain: roomPickupGain,
 				micFilters: [mLo, mMd, mHi],
 				preampGain: preampGain,
+				preampClipper: preampClipper,
 				polarityGain: polarityGain,
 				hpf: hpf,
 				peqFilters: peqFilters,
@@ -22676,7 +23308,7 @@ var WebAudioMixerEngine = (function () {
 			this._irVersion++;
 		}
 
-		sync(snapshot, feedbackHz, loopGain) {
+		sync(snapshot, feedbackHz, loopGain, acousticsV2) {
 			if (!this.ctx || !this.masterGain || !snapshot) return;
 			this._lastSnapshot = snapshot;
 			var now = this.ctx.currentTime;
@@ -22689,6 +23321,7 @@ var WebAudioMixerEngine = (function () {
 			var lrActive = isPatchOutputActive("LR");
 			var m1Active = isPatchOutputActive("M1");
 			var mtxActive = isPatchOutputActive("MTX1");
+			var roomMeta = computeRoomLiveliness(this.scene);
 
 			var lrLin = this.enabled && !anyPafl && lrActive && !lr.mute && lr.fader > -59 ? Math.min(1.6, dbToLin(lr.fader) * 0.28) : 0;
 			this.masterGain.gain.setTargetAtTime(this.enabled ? 0.85 : 0, now, 0.02);
@@ -22718,6 +23351,15 @@ var WebAudioMixerEngine = (function () {
 				var s = strips[idx];
 				if (!s) continue;
 				var inputActive = isPatchInputActive(idx);
+				if (n.roomPickupGain) {
+					var rpActive = this.enabled && this.roomSimEnabled && !roomMeta.isOutdoor && !anyPafl && !s.mute && inputActive;
+					var rpLin = 0;
+					if (rpActive) {
+						var micQ = getMicDirectivityQForStrip(this.scene, idx);
+						rpLin = 0.0012 * (1 / Math.sqrt(Math.max(1, micQ))) * roomMeta.liveliness;
+					}
+					n.roomPickupGain.gain.setTargetAtTime(rpLin, now, 0.03);
+				}
 				if (n.preampGain) n.preampGain.gain.setTargetAtTime(computePreampGainLin(s), now, 0.015);
 				n.polarityGain.gain.setTargetAtTime(s.polarity ? -1 : 1, now, 0.015);
 				n.hpf.frequency.setTargetAtTime(s.hpf ? clamp(s.hpfHz || 80, 20, this.ctx.sampleRate * 0.44) : 20, now, 0.015);
@@ -22750,24 +23392,75 @@ var WebAudioMixerEngine = (function () {
 				if (n.paflGain) n.paflGain.gain.setTargetAtTime(this.enabled && inputActive && s.pafl ? 1.0 : 0, now, 0.015);
 			}
 
-			var effFbHz = feedbackHz;
-			var effLoop = loopGain;
-			if (SF.acoustics && typeof SF.acoustics.computeAcousticsV2 === "function" && this.scene) {
-				var v2 = SF.acoustics.computeAcousticsV2({
+			var v2 = null;
+			if (acousticsV2 && acousticsV2.feedbackMatrix) {
+				v2 = acousticsV2;
+			} else if (SF.acoustics && typeof SF.acoustics.computeAcousticsV2 === "function" && this.scene) {
+				v2 = SF.acoustics.computeAcousticsV2({
 					scene: this.scene,
 					strips: strips,
 					busMasters: bm,
 					feedbackHz: feedbackHz || 2500
 				});
-				if (v2 && typeof v2.worstFeedbackHz === "number" && !feedbackHz) effFbHz = v2.worstFeedbackHz;
-				if (v2 && typeof v2.loopGain === "number" && loopGain === undefined) effLoop = v2.loopGain;
+			}
+
+			var ringDrillOverride = Boolean(acousticsV2 && acousticsV2._ringDrillOverride);
+			var effFbHz = feedbackHz;
+			if (v2 && typeof v2.worstFeedbackHz === "number" && Number.isFinite(v2.worstFeedbackHz) && !ringDrillOverride) {
+				effFbHz = v2.worstFeedbackHz;
+			} else if (!effFbHz && v2 && typeof v2.worstFeedbackHz === "number" && Number.isFinite(v2.worstFeedbackHz)) {
+				effFbHz = v2.worstFeedbackHz;
+			}
+			var effLoop = loopGain;
+			if (effLoop === undefined && v2 && typeof v2.loopGain === "number") {
+				effLoop = v2.loopGain;
+			}
+
+			var regime = computeFeedbackRegime(effLoop);
+			var maxFreq = Math.min(14000, (this.ctx.sampleRate || 48000) * 0.44);
+			var fTarget = clamp(effFbHz || 2500, 40, maxFreq);
+			var topModes = (v2 && v2.feedbackMatrix && Array.isArray(v2.feedbackMatrix.topModes)) ? v2.feedbackMatrix.topModes : [];
+			var mode0 = topModes[0] || null;
+			var mode1 = topModes[1] || null;
+			var res1Hz = clamp((mode0 && Number.isFinite(Number(mode0.peakHz))) ? Number(mode0.peakHz) : fTarget, 40, maxFreq);
+			var res2Hz = clamp((mode1 && Number.isFinite(Number(mode1.peakHz))) ? Number(mode1.peakHz) : Math.max(40, res1Hz * 0.5), 40, maxFreq);
+			var rtDelayMs = (mode0 && Number.isFinite(Number(mode0.roundTripDelayMs))) ? Number(mode0.roundTripDelayMs) : 16;
+			var delaySec = clamp((rtDelayMs || 16) / 1000, 0.004, 0.12);
+			var fbActive = Boolean(this.enabled && !anyPafl);
+
+			if (this.fbDelay) {
+				this.fbDelay.delayTime.setTargetAtTime(delaySec, now, 0.03);
+			}
+			if (this.fbRes1) {
+				this.fbRes1.frequency.setTargetAtTime(res1Hz, now, 0.025);
+				this.fbRes1.Q.setTargetAtTime(regime.q, now, 0.03);
+			}
+			if (this.fbRes2) {
+				this.fbRes2.frequency.setTargetAtTime(res2Hz, now, 0.025);
+				this.fbRes2.Q.setTargetAtTime(regime.q, now, 0.03);
+			}
+			if (this.fbLoopGain) {
+				if (anyPafl) {
+					if (typeof this.fbLoopGain.gain.cancelScheduledValues === "function") this.fbLoopGain.gain.cancelScheduledValues(now);
+					if (typeof this.fbLoopGain.gain.setValueAtTime === "function") this.fbLoopGain.gain.setValueAtTime(0, now);
+					else this.fbLoopGain.gain.setTargetAtTime(0, now, 0.005);
+				} else {
+					this.fbLoopGain.gain.setTargetAtTime(fbActive ? regime.loopFeedbackGain : 0, now, 0.03);
+				}
 			}
 			if (this.feedbackOsc && this.feedbackGain) {
-				var fTarget = clamp(effFbHz || 2500, 40, 14000);
 				this.feedbackOsc.frequency.setTargetAtTime(fTarget, now, 0.02);
-				if (this.feedbackFilter) this.feedbackFilter.frequency.setTargetAtTime(fTarget, now, 0.02);
-				var howlAmp = this.enabled && !anyPafl && (effLoop || 0) >= 0.98 ? Math.min(0.14, ((effLoop || 0) - 0.96) * 0.3) : 0;
-				this.feedbackGain.gain.setTargetAtTime(howlAmp, now, 0.04);
+				if (this.feedbackFilter) {
+					this.feedbackFilter.frequency.setTargetAtTime(fTarget, now, 0.02);
+					this.feedbackFilter.Q.setTargetAtTime(regime.q, now, 0.03);
+				}
+				if (anyPafl) {
+					if (typeof this.feedbackGain.gain.cancelScheduledValues === "function") this.feedbackGain.gain.cancelScheduledValues(now);
+					if (typeof this.feedbackGain.gain.setValueAtTime === "function") this.feedbackGain.gain.setValueAtTime(0, now);
+					else this.feedbackGain.gain.setTargetAtTime(0, now, 0.005);
+				} else {
+					this.feedbackGain.gain.setTargetAtTime(fbActive ? regime.oscSeedAmp : 0, now, 0.04);
+				}
 			}
 			this._syncAmbienceGraph();
 		}
@@ -22815,6 +23508,20 @@ var WebAudioMixerEngine = (function () {
 				var isOut = Boolean(this.scene && this.scene.room && this.scene.room.openAir);
 				this.dryGain.gain.setTargetAtTime(this.roomSimEnabled ? (isOut ? 0.96 : 0.72) : 1.0, now, 0.03);
 				this.wetGain.gain.setTargetAtTime(this.roomSimEnabled ? (isOut ? 0.06 : 0.45) : 0.0, now, 0.03);
+			}
+			if (this.ctx && this.chains.length > 0 && this._lastSnapshot) {
+				var rpNow = this.ctx.currentTime;
+				var rpMeta = computeRoomLiveliness(this.scene);
+				var rpPafl = this._isAnyPaflActive();
+				var rpStrips = Array.isArray(this._lastSnapshot.strips) ? this._lastSnapshot.strips : [];
+				for (var rpi = 0; rpi < this.chains.length; rpi++) {
+					var rpCh = this.chains[rpi];
+					var rpSt = rpStrips[rpi];
+					if (!rpCh || !rpCh.roomPickupGain) continue;
+					var rpActive = this.enabled && this.roomSimEnabled && !rpMeta.isOutdoor && !rpPafl && rpSt && !rpSt.mute && isPatchInputActive(rpi);
+					var rpVal = rpActive ? (0.0012 * (1 / Math.sqrt(Math.max(1, getMicDirectivityQForStrip(this.scene, rpi)))) * rpMeta.liveliness) : 0;
+					rpCh.roomPickupGain.gain.setTargetAtTime(rpVal, rpNow, 0.03);
+				}
 			}
 			this._syncAmbienceGraph();
 		}
@@ -23100,17 +23807,56 @@ var WebAudioMixerEngine = (function () {
 				try { this._auditionNode.disconnect(); } catch {}
 				this._auditionNode = null;
 			}
+			if (this._roomPickupSource) {
+				try { this._roomPickupSource.stop(); } catch {}
+				try { this._roomPickupSource.disconnect(); } catch {}
+				this._roomPickupSource = null;
+			}
 			for (var i = 0; i < this.chains.length; i++) {
 				var c = this.chains[i];
 				if (c && c.sourceNode) {
 					try { c.sourceNode.stop(); } catch {}
 					try { c.sourceNode.disconnect(); } catch {}
 				}
+				if (c && c.roomPickupGain) {
+					try { c.roomPickupGain.disconnect(); } catch {}
+				}
+				if (c && c.preampClipper) {
+					try { c.preampClipper.disconnect(); } catch {}
+				}
 			}
 			if (this.feedbackOsc) {
 				try { this.feedbackOsc.stop(); } catch {}
 				try { this.feedbackOsc.disconnect(); } catch {}
 				this.feedbackOsc = null;
+			}
+			if (this.feedbackFilter) {
+				try { this.feedbackFilter.disconnect(); } catch {}
+				this.feedbackFilter = null;
+			}
+			if (this.feedbackGain) {
+				try { this.feedbackGain.disconnect(); } catch {}
+				this.feedbackGain = null;
+			}
+			if (this.fbDelay) {
+				try { this.fbDelay.disconnect(); } catch {}
+				this.fbDelay = null;
+			}
+			if (this.fbRes1) {
+				try { this.fbRes1.disconnect(); } catch {}
+				this.fbRes1 = null;
+			}
+			if (this.fbRes2) {
+				try { this.fbRes2.disconnect(); } catch {}
+				this.fbRes2 = null;
+			}
+			if (this.fbSoftClip) {
+				try { this.fbSoftClip.disconnect(); } catch {}
+				this.fbSoftClip = null;
+			}
+			if (this.fbLoopGain) {
+				try { this.fbLoopGain.disconnect(); } catch {}
+				this.fbLoopGain = null;
 			}
 			if (this.ctx) {
 				try { this.ctx.close(); } catch {}
@@ -59444,13 +60190,62 @@ var SF = globalThis.SF = globalThis.SF || {};
 		".sf-v3d-mic-chip.is-unread{border-color:rgba(245,158,11,0.55);background:rgba(46,33,9,0.75);color:#FDE68A}",
 		".sf-v3d-mic-chip.is-read{border-color:rgba(16,185,129,0.65);background:rgba(13,40,31,0.8);color:#A7F3D0}",
 		".sf-v3d-mic-chip.is-testing{border-color:#38BDF8;box-shadow:0 0 0 1px rgba(56,189,248,0.65);color:#FFFFFF}",
-		".sf-v3d-fp-console{position:absolute;left:8px;right:8px;bottom:8px;z-index:20;background:rgba(10,13,19,0.84);backdrop-filter:blur(8px);border:1px solid rgba(56,189,248,0.35);border-radius:7px;padding:6px 8px;display:flex;flex-direction:column;gap:5px;box-shadow:0 8px 24px rgba(0,0,0,0.45)}",
-		".sf-v3d-fp-strips{display:flex;gap:4px;overflow-x:auto;padding-bottom:2px}",
-		".sf-v3d-fp-strip{min-width:44px;flex:0 0 auto;display:flex;flex-direction:column;align-items:center;gap:3px;padding:4px 3px;border-radius:5px;border:1px solid #242D40;background:rgba(17,22,32,0.86);cursor:pointer;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}",
-		".sf-v3d-fp-strip.is-selected{border-color:#22A7F0;background:rgba(19,38,56,0.92);box-shadow:inset 0 0 0 1px rgba(34,167,240,0.35)}",
-		".sf-v3d-fp-strip.is-scenario{border-color:#EF4444;box-shadow:0 0 0 1px rgba(239,68,68,0.5)}",
+		".sf-v3d-fp-console{position:absolute;left:8px;right:8px;bottom:8px;z-index:20;background:rgba(9,12,18,0.9);backdrop-filter:blur(10px);border:1px solid rgba(56,189,248,0.34);border-radius:8px;padding:5px 7px;display:flex;flex-direction:column;gap:5px;box-shadow:0 10px 28px rgba(0,0,0,0.58)}",
+		".sf-v3d-fp-hdr{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;font-size:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}",
+		".sf-v3d-fp-deck{display:grid;grid-template-columns:minmax(0,1.38fr) minmax(260px,1fr);gap:8px;align-items:stretch;min-height:134px}",
+		".sf-v3d-fp-deck.is-screen-hidden{grid-template-columns:minmax(0,1fr)}",
+		"@media (max-width:780px){.sf-v3d-fp-deck{grid-template-columns:1fr}}",
+		".sf-v3d-fp-bank{display:flex;align-items:stretch;gap:5px;min-width:0;background:rgba(12,16,24,0.82);border:1px solid #1E283A;border-radius:6px;padding:4px 5px}",
+		".sf-v3d-fp-strips{flex:1 1 auto;min-width:0;display:flex;gap:3px;overflow-x:auto;padding-bottom:1px}",
+		".sf-v3d-fp-strip{min-width:44px;flex:1 0 44px;max-width:62px;display:flex;flex-direction:column;align-items:center;gap:2px;padding:3px 2px;border-radius:5px;border:1px solid #242D40;background:linear-gradient(180deg,rgba(20,26,38,0.94),rgba(13,17,25,0.94));cursor:pointer;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;transition:border-color .15s,background .15s,box-shadow .18s}",
+		".sf-v3d-fp-strip.is-selected{border-color:#10B981;background:linear-gradient(180deg,rgba(14,42,35,0.9),rgba(12,24,30,0.95));box-shadow:inset 0 0 0 1px rgba(16,185,129,0.32)}",
+		".sf-v3d-fp-strip.is-scenario{border-color:#EF4444;box-shadow:0 0 0 1px rgba(239,68,68,0.55)}",
+		".sf-v3d-fp-strip.is-hw-moving{border-color:#22D3EE!important;box-shadow:0 0 0 1px rgba(34,211,238,0.9),0 0 11px rgba(34,211,238,0.5)!important}",
+		".sf-v3d-fp-bus-wrap{flex:0 0 80px;width:80px;border-left:1px solid #263247;padding-left:5px;display:flex;flex-direction:column}",
+		".sf-v3d-fp-bus-wrap>.sf-v3d-fp-strip{max-width:none;width:100%;flex:1 1 auto}",
+		".sf-v3d-fp-leds{display:flex;align-items:center;gap:2px;height:7px}",
+		".sf-v3d-fp-led{width:5px;height:5px;border-radius:999px;background:#1A2232;border:1px solid #283449}",
+		".sf-v3d-fp-led.is-clip{background:#EF4444;border-color:#FCA5A5;box-shadow:0 0 5px rgba(239,68,68,0.95)}",
+		".sf-v3d-fp-led.is-fbk{background:#F59E0B;border-color:#FDE68A;box-shadow:0 0 5px rgba(245,158,11,0.9)}",
+		".sf-v3d-fp-sel-btn{width:100%;padding:1px 0;border-radius:3px;font-size:8px;font-weight:800;letter-spacing:.04em;border:1px solid #2A3549;background:#111722;color:#64748B;cursor:pointer;line-height:1.15}",
+		".sf-v3d-fp-sel-btn.is-on{background:#10B981;border-color:#6EE7B7;color:#052016;box-shadow:0 0 6px rgba(16,185,129,0.65)}",
+		".sf-v3d-fp-fader-row{display:flex;align-items:center;justify-content:center;gap:3px;height:76px;width:100%;padding:1px 0}",
+		".sf-v3d-fp-ticks{position:relative;height:76px;width:12px;font-size:6.5px;line-height:1;color:#52617A;text-align:right;user-select:none;pointer-events:none}",
+		".sf-v3d-fp-ticks>span{position:absolute;right:0;transform:translateY(50%)}",
+		".sf-v3d-fp-fader-well{position:relative;width:14px;height:76px;background:linear-gradient(180deg,#06090F,#0C111B);border:1px solid #2B364B;border-radius:3px;cursor:ns-resize;touch-action:none;user-select:none}",
+		".sf-v3d-fp-fader-slot{position:absolute;left:50%;top:4px;bottom:4px;width:2px;transform:translateX(-50%);background:#1A2333;border-radius:2px}",
+		".sf-v3d-fp-fader-fill{position:absolute;left:1px;right:1px;bottom:0;border-radius:2px;background:rgba(34,167,240,0.28);pointer-events:none}",
+		".sf-v3d-fp-fader-fill.is-bus{background:rgba(245,158,11,0.3)}",
+		".sf-v3d-fp-cap{position:absolute;left:-2px;right:-2px;height:10px;border-radius:2px;background:linear-gradient(180deg,#E2E8F0 0%,#94A3B8 46%,#475569 54%,#CBD5E1 100%);border:1px solid #0F172A;box-shadow:0 1px 3px rgba(0,0,0,0.85);pointer-events:none;transition:bottom 60ms linear}",
+		".sf-v3d-fp-cap::after{content:\"\";position:absolute;left:1px;right:1px;top:50%;height:1px;margin-top:-0.5px;background:#0F172A}",
+		".sf-v3d-fp-cap.is-bus{background:linear-gradient(180deg,#FEF3C7 0%,#F59E0B 48%,#B45309 55%,#FDE68A 100%)}",
+		".sf-v3d-fp-cap.is-dragging{transition:none;box-shadow:0 0 0 1px rgba(56,189,248,0.85),0 2px 5px rgba(0,0,0,0.9)}",
+		".sf-v3d-fp-meter{width:5px;height:76px;background:#05070C;border:1px solid #1C2536;border-radius:2px;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;pointer-events:none}",
+		".sf-v3d-fp-pill{padding:1px 5px;border-radius:4px;font-size:9px;font-weight:700;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;border:1px solid #263247;background:#111722;color:#8E9BB0;cursor:pointer;white-space:nowrap}",
+		".sf-v3d-fp-pill:hover{border-color:#38BDF8;color:#E2E8F0}",
+		".sf-v3d-fp-pill.is-on{background:#0D2436;border-color:#22A7F0;color:#7DD3FC}",
+		".sf-v3d-fp-bus-pills{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px;width:100%}",
+		".sf-v3d-fp-bus-pill{padding:1px 2px;border-radius:3px;font-size:7.5px;font-weight:700;border:1px solid #273247;background:#0F141F;color:#94A3B8;cursor:pointer;text-align:center;line-height:1.15}",
+		".sf-v3d-fp-bus-pill.is-on{background:#2E2109;border-color:#F59E0B;color:#FDE68A}",
 		".sf-v3d-fp-proc{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;padding:4px 6px;border-radius:5px;background:rgba(9,11,16,0.88);border:1px solid #222B3C;font-size:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#CBD5E1}",
-		".sf-v3d-fp-proc-rect{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:7px;padding:5px 8px;border-radius:6px;background:rgba(9,12,18,0.92);border:1px solid #263247;font-size:10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#CBD5E1}",
+		".sf-v3d-fp-proc-rect{display:flex;flex-direction:column;gap:4px;padding:5px 7px;border-radius:6px;background:#060910;border:1px solid #243249;font-size:9.5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#CBD5E1;box-shadow:inset 0 1px 12px rgba(0,0,0,0.7);min-width:0;overflow:hidden}",
+		".sf-v3d-fp-proc-rect.is-screen-pulse{animation:sfV3dScreenPulse .6s ease-out}",
+		".sf-v3d-fp-lcd-tabs{display:flex;align-items:center;gap:2px;background:#0B101A;border:1px solid #1C273B;border-radius:4px;padding:1px}",
+		".sf-v3d-fp-lcd-tab{flex:1 1 0;padding:1.5px 4px;border-radius:3px;font-size:8.5px;font-weight:700;color:#7D8DA6;background:transparent;border:none;cursor:pointer;white-space:nowrap;text-align:center}",
+		".sf-v3d-fp-lcd-tab:hover{color:#E2E8F0}",
+		".sf-v3d-fp-lcd-tab.is-on{background:#133046;color:#7DD3FC;box-shadow:inset 0 0 0 1px rgba(56,189,248,0.45)}",
+		".sf-v3d-fp-gbf-badge{display:inline-flex;align-items:center;gap:3px;padding:1px 5px;border-radius:4px;font-size:8.5px;font-weight:700;border:1px solid #10B981;background:#0B261E;color:#A7F3D0;white-space:nowrap}",
+		".sf-v3d-fp-gbf-badge.is-warn{border-color:#F59E0B;background:#2C1F08;color:#FDE68A}",
+		".sf-v3d-fp-gbf-badge.is-ring{border-color:#F87171;background:#450A0A;color:#FEE2E2;animation:sfV3dRingPulse .9s ease-in-out infinite}",
+		".sf-v3d-fp-range{height:10px;accent-color:#38BDF8;cursor:pointer;min-width:0}",
+		".sf-v3d-fp-geq{display:flex;align-items:stretch;gap:1px;height:44px;padding:3px 2px;background:#04070D;border:1px solid #1C273B;border-radius:4px}",
+		".sf-v3d-fp-geq-col{flex:1 1 0;min-width:0;position:relative;display:flex;flex-direction:column;justify-content:center;cursor:pointer;border:none;background:transparent;padding:0}",
+		".sf-v3d-fp-geq-col::before{content:\"\";position:absolute;left:0;right:0;top:50%;height:1px;background:#1E293B}",
+		".sf-v3d-fp-geq-col.is-ring{background:rgba(239,68,68,0.22);animation:sfV3dRingPulse .9s ease-in-out infinite}",
+		".sf-v3d-fb-marker{animation:sfV3dFbLine .85s ease-in-out infinite}",
+		"@keyframes sfV3dFbLine{0%,100%{opacity:1}50%{opacity:.28}}",
+		"@keyframes sfV3dRingPulse{0%,100%{box-shadow:0 0 0 0 rgba(248,113,113,0.7)}50%{box-shadow:0 0 0 2px rgba(248,113,113,0.18),0 0 8px rgba(239,68,68,0.65)}}",
+		"@keyframes sfV3dScreenPulse{0%{border-color:#22D3EE;box-shadow:0 0 0 2px rgba(34,211,238,0.6),inset 0 1px 12px rgba(0,0,0,0.7)}100%{border-color:#243249;box-shadow:inset 0 1px 12px rgba(0,0,0,0.7)}}",
 		".sf-v3d-fullscreen{position:fixed!important;inset:0!important;z-index:9999!important;width:100vw!important;height:100vh!important;max-width:none!important;margin:0!important;border-radius:0!important;overflow-y:auto!important;background:#0B0E14!important;padding:12px!important;display:flex!important;flex-direction:column!important}",
 		".sf-v3d-softkey-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:4px 6px;border-radius:5px;background:rgba(9,11,16,0.9);border:1px solid #222B3C}",
 		".sf-v3d-softkey-btn{display:inline-flex;align-items:center;gap:3px;padding:3px 7px;border-radius:4px;border:1px solid #2A3448;background:#141924;color:#CBD5E1;font-size:10px;font-weight:600;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;cursor:pointer;transition:border-color .15s,background .15s,color .15s}",
@@ -60078,6 +60873,103 @@ function v3dPickAndDragTarget(opts) {
 	return best;
 }
 
+var V3D_FADER_KNOTS = [
+	[-60, 0],
+	[-40, 12],
+	[-20, 35],
+	[-10, 53],
+	[0, 75],
+	[10, 100]
+];
+
+function v3dDbToFaderPct(db) {
+	const n = Number(db);
+	if (!Number.isFinite(n) || n <= -60) return 0;
+	if (n >= 10) return 100;
+	for (let i = 0; i < V3D_FADER_KNOTS.length - 1; i++) {
+		const [d0, p0] = V3D_FADER_KNOTS[i];
+		const [d1, p1] = V3D_FADER_KNOTS[i + 1];
+		if (n >= d0 && n <= d1) {
+			return Number((p0 + ((n - d0) / (d1 - d0)) * (p1 - p0)).toFixed(2));
+		}
+	}
+	return 0;
+}
+
+function v3dFaderRatioToDb(ratio) {
+	const r = Number(ratio);
+	if (!Number.isFinite(r) || r <= 0) return -60;
+	if (r >= 1) return 10;
+	const pct = r * 100;
+	for (let i = 0; i < V3D_FADER_KNOTS.length - 1; i++) {
+		const [d0, p0] = V3D_FADER_KNOTS[i];
+		const [d1, p1] = V3D_FADER_KNOTS[i + 1];
+		if (pct >= p0 && pct <= p1) {
+			const val = d0 + ((pct - p0) / (p1 - p0)) * (d1 - d0);
+			return Math.round(v3dClamp(val, -60, 10) * 10) / 10;
+		}
+	}
+	return -60;
+}
+
+function v3dFreqToSvgX(hz, width) {
+	const w = (typeof width === "number" && Number.isFinite(width) && width > 0) ? width : 200;
+	const f = v3dClamp(Number(hz) || 20, 20, 20000);
+	return (Math.log10(f / 20) / 3) * w;
+}
+
+function v3dBuildPeqCurvePath(strip, width, height) {
+	const w = (typeof width === "number" && Number.isFinite(width) && width > 0) ? width : 200;
+	const h = (typeof height === "number" && Number.isFinite(height) && height > 0) ? height : 58;
+	const midY = h * 0.5;
+	const halfSpan = Math.max(4, midY - 2);
+	const ac = SF.acoustics || null;
+	const evalFn = (typeof globalThis.computeStripEqAtHz === "function")
+		? globalThis.computeStripEqAtHz
+		: (ac && typeof ac.computeStripEqAtHz === "function" ? ac.computeStripEqAtHz : null);
+	const N = 40;
+	const segs = [];
+	for (let i = 0; i < N; i++) {
+		const t = i / (N - 1);
+		const hz = 20 * Math.pow(1000, t);
+		let db = 0;
+		if (strip && evalFn) {
+			try {
+				const raw = Number(evalFn(strip, hz));
+				db = Number.isFinite(raw) ? raw : 0;
+			} catch {
+				db = 0;
+			}
+		}
+		const x = t * w;
+		const y = v3dClamp(midY - (db / 18) * halfSpan, 2, h - 2);
+		segs.push(`${i === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)}`);
+	}
+	return segs.join(" ");
+}
+
+var V3D_GEQ_FREQS_FALLBACK = [
+	31, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630,
+	800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000
+];
+
+function v3dGetGeqFreqs() {
+	if (typeof GEQ_FREQS !== "undefined" && Array.isArray(GEQ_FREQS) && GEQ_FREQS.length > 0) return GEQ_FREQS;
+	if (SF.acoustics && Array.isArray(SF.acoustics.GEQ_BANDS) && SF.acoustics.GEQ_BANDS.length > 0) return SF.acoustics.GEQ_BANDS;
+	return V3D_GEQ_FREQS_FALLBACK;
+}
+
+function v3dShortMicName(meta) {
+	if (!meta || !meta.name) return "";
+	return String(meta.name)
+		.replace(/^(Shure|Sennheiser|AKG|Neumann|Royer|Audix|Electro-Voice|DPA|Crown|Rode)\s+/i, "")
+		.replace(/\s*\([^)]*\)\s*/g, "")
+		.slice(0, 12)
+		.trim();
+}
+
+var V3D_PEQ_COLORS = ["#38BDF8", "#10B981", "#F59E0B", "#F472B6"];
+
 SF.venue3d = {
 	getActiveInputIndices: v3dGetActiveInputIndices,
 	findMicEntry: v3dFindMicEntry,
@@ -60092,7 +60984,10 @@ SF.venue3d = {
 	createCrowdAgents: v3dCreateCrowdAgents,
 	stepCrowdAgents: v3dStepCrowdAgents,
 	getActiveScenarioHighlight: v3dGetActiveScenarioHighlight,
-	pickAndDragTarget: v3dPickAndDragTarget
+	pickAndDragTarget: v3dPickAndDragTarget,
+	v3dDbToFaderPct,
+	v3dFaderRatioToDb,
+	v3dBuildPeqCurvePath
 };
 
 var Venue3D = ({
@@ -60117,7 +61012,21 @@ var Venue3D = ({
 	const simRootRef = import_react.useRef(null);
 	const [camPreset, setCamPreset] = import_react.useState("aerial");
 	const [fpExpanded, setFpExpanded] = import_react.useState(true);
+	const [fpScreenOpen, setFpScreenOpen] = import_react.useState(true);
+	const [fpBank, setFpBank] = import_react.useState("1-12");
+	const [fpScreenTab, setFpScreenTab] = import_react.useState("overview");
+	const [fpSelectedPeqBand, setFpSelectedPeqBand] = import_react.useState(2);
+	const [fpScreenPulse, setFpScreenPulse] = import_react.useState(false);
+	const [fpHwGlowKey, setFpHwGlowKey] = import_react.useState(null);
+	const [fpDragging, setFpDragging] = import_react.useState(null);
 	const [localSelectedCh, setLocalSelectedCh] = import_react.useState(0);
+	const fpBankRef = import_react.useRef(fpBank);
+	const fpPulseTimerRef = import_react.useRef(null);
+	const fpGlowTimerRef = import_react.useRef(null);
+	const fpDragStateRef = import_react.useRef(null);
+	const lastHwAtRef = import_react.useRef(0);
+	const lastSelTargetAtRef = import_react.useRef(null);
+	fpBankRef.current = fpBank;
 	const [fpMeters, setFpMeters] = import_react.useState(() => ({
 		strips: new Array(24).fill(-48),
 		gr: new Array(24).fill(0)
@@ -60262,6 +61171,113 @@ var Venue3D = ({
 			try { unsubSoftkey(); } catch {}
 		};
 	}, []);
+
+	const triggerFpScreenPulse = import_react.useCallback(() => {
+		setFpScreenPulse(false);
+		if (fpPulseTimerRef.current) window.clearTimeout(fpPulseTimerRef.current);
+		const schedule = () => {
+			setFpScreenPulse(true);
+			fpPulseTimerRef.current = window.setTimeout(() => {
+				setFpScreenPulse(false);
+				fpPulseTimerRef.current = null;
+			}, 600);
+		};
+		if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+			window.requestAnimationFrame(schedule);
+		} else {
+			schedule();
+		}
+	}, []);
+
+	const triggerFpHwGlow = import_react.useCallback((key) => {
+		if (!key) return;
+		setFpHwGlowKey(key);
+		if (fpGlowTimerRef.current) window.clearTimeout(fpGlowTimerRef.current);
+		fpGlowTimerRef.current = window.setTimeout(() => {
+			setFpHwGlowKey(null);
+			fpGlowTimerRef.current = null;
+		}, 700);
+	}, []);
+
+	const maybeAutoSwitchFpBank = import_react.useCallback((ch) => {
+		if (fpBankRef.current === "all" || typeof ch !== "number" || !Number.isFinite(ch)) return;
+		setFpBank(ch >= 12 ? "13-24" : "1-12");
+	}, []);
+
+	import_react.useEffect(() => {
+		return () => {
+			if (fpPulseTimerRef.current) window.clearTimeout(fpPulseTimerRef.current);
+			if (fpGlowTimerRef.current) window.clearTimeout(fpGlowTimerRef.current);
+		};
+	}, []);
+
+	import_react.useEffect(() => {
+		const id = window.setTimeout(() => {
+			handleResizeRef.current?.();
+		}, 40);
+		return () => window.clearTimeout(id);
+	}, [camPreset, fpExpanded]);
+
+	import_react.useEffect(() => {
+		if (!SF.bus || typeof SF.bus.on !== "function") return;
+		const unsub = SF.bus.on("ui:sel", (payload) => {
+			if (!payload || payload.source === "show") return;
+			setFpScreenOpen(true);
+			triggerFpScreenPulse();
+			if (payload.kind === "ch" && typeof payload.ch === "number") {
+				setLocalSelectedCh(payload.ch);
+				maybeAutoSwitchFpBank(payload.ch);
+				if (payload.source === "desk") {
+					triggerFpHwGlow(`ch-${payload.ch}`);
+				}
+			} else if (payload.kind === "bus" && payload.bus) {
+				if (payload.source === "desk") {
+					triggerFpHwGlow(`bus-${payload.bus}`);
+				}
+			}
+		});
+		return () => {
+			try { unsub(); } catch {}
+		};
+	}, [triggerFpScreenPulse, triggerFpHwGlow, maybeAutoSwitchFpBank]);
+
+	const ctxHwActivity = ctx && ctx.lastHwActivity;
+	import_react.useEffect(() => {
+		if (!ctxHwActivity || typeof ctxHwActivity !== "object") return;
+		const ts = Number(ctxHwActivity.at) || 0;
+		if (ts && ts === lastHwAtRef.current) return;
+		lastHwAtRef.current = ts || Date.now();
+		setFpScreenOpen(true);
+		triggerFpScreenPulse();
+		if (ctxHwActivity.kind === "bus" && ctxHwActivity.bus) {
+			triggerFpHwGlow(`bus-${ctxHwActivity.bus}`);
+		} else if (typeof ctxHwActivity.ch === "number") {
+			setLocalSelectedCh(ctxHwActivity.ch);
+			maybeAutoSwitchFpBank(ctxHwActivity.ch);
+			triggerFpHwGlow(`ch-${ctxHwActivity.ch}`);
+		}
+	}, [ctxHwActivity, triggerFpScreenPulse, triggerFpHwGlow, maybeAutoSwitchFpBank]);
+
+	const ctxSelTarget = ctx && ctx.selectedTarget;
+	import_react.useEffect(() => {
+		if (!ctxSelTarget || typeof ctxSelTarget !== "object") return;
+		const stamp = ctxSelTarget.at != null
+			? `${ctxSelTarget.kind}:${ctxSelTarget.ch}:${ctxSelTarget.bus}:${ctxSelTarget.at}`
+			: `${ctxSelTarget.kind}:${ctxSelTarget.ch}:${ctxSelTarget.bus}`;
+		if (lastSelTargetAtRef.current === null) {
+			lastSelTargetAtRef.current = stamp;
+			return;
+		}
+		if (stamp === lastSelTargetAtRef.current) return;
+		lastSelTargetAtRef.current = stamp;
+		if (ctxSelTarget.kind === "ch" && typeof ctxSelTarget.ch === "number") {
+			maybeAutoSwitchFpBank(ctxSelTarget.ch);
+		}
+		if (ctxSelTarget.source !== "show") {
+			setFpScreenOpen(true);
+			triggerFpScreenPulse();
+		}
+	}, [ctxSelTarget, maybeAutoSwitchFpBank, triggerFpScreenPulse]);
 
 	import_react.useEffect(() => {
 		if (!v3dIsFirstPersonPreset(camPreset) || !fpExpanded) return;
@@ -61794,41 +62810,160 @@ var Venue3D = ({
 		? (MIX_BUS_DEFS.find((b) => b.key === fpBusKey) || null)
 		: null;
 	const fpBusLabel = (fpBusMaster.label && fpBusMaster.label.trim()) || (fpBusDef && fpBusDef.full) || fpBusKey;
-	const fpBusGeqCuts = fpBusMaster.geqCuts && typeof fpBusMaster.geqCuts === "object"
-		? Object.entries(fpBusMaster.geqCuts)
-			.filter(([, v]) => Math.abs(Number(v) || 0) >= 0.5)
-			.slice(0, 4)
-			.map(([hz, v]) => `${v3dFmtHz(hz)}:${Number(v) > 0 ? "+" : ""}${Number(v).toFixed(0)}`)
-		: [];
+	const fpGeqFreqs = v3dGetGeqFreqs();
+	const fpBusGeqMap = (fpBusMaster.geqCuts && typeof fpBusMaster.geqCuts === "object") ? fpBusMaster.geqCuts : {};
+	const fpBusGeqCuts = Object.entries(fpBusGeqMap)
+		.filter(([, v]) => Math.abs(Number(v) || 0) >= 0.5)
+		.slice(0, 4)
+		.map(([hz, v]) => `${v3dFmtHz(hz)}:${Number(v) > 0 ? "+" : ""}${Number(v).toFixed(0)}`);
 	const fpConn = (ctx && ctx.connection) || null;
-	const handleFpSelectCh = (ch) => {
-		setLocalSelectedCh(ch);
-		if (ctx && typeof ctx.setSelectedCh === "function") ctx.setSelectedCh(ch);
-		if (ctx && typeof ctx.setSelectedTarget === "function") ctx.setSelectedTarget({ kind: "ch", ch });
-	};
-	const handleFpSelectBus = (bus) => {
-		if (ctx && typeof ctx.setBusMode === "function") ctx.setBusMode(bus);
-		if (ctx && typeof ctx.setSelectedTarget === "function") ctx.setSelectedTarget({ kind: "bus", bus });
-	};
+	const bank1To12 = activeInputIndices.filter((ch) => ch < 12);
+	const bank13To24 = activeInputIndices.filter((ch) => ch >= 12);
+	const visibleFpChannels = fpBank === "all"
+		? activeInputIndices
+		: (fpBank === "13-24"
+			? (bank13To24.length > 0 ? bank13To24 : bank1To12)
+			: (bank1To12.length > 0 ? bank1To12 : bank13To24));
+	const globalGbfDb = typeof effMetrics.gbfDb === "number" && Number.isFinite(effMetrics.gbfDb) ? effMetrics.gbfDb : 8.0;
+	const wallSharePct = typeof effMetrics.wallReflectionSharePct === "number" && Number.isFinite(effMetrics.wallReflectionSharePct)
+		? Math.round(effMetrics.wallReflectionSharePct)
+		: null;
+	const fpWorstFbHz = typeof effMetrics.worstFeedbackHz === "number" && Number.isFinite(effMetrics.worstFeedbackHz)
+		? effMetrics.worstFeedbackHz
+		: effFeedbackHz;
+	const fpWorstMicId = typeof effMetrics.worstMicStripId === "number" ? effMetrics.worstMicStripId : null;
+	const fpSelMicEntry = v3dFindMicEntry(activeScene.mics, fpSelectedCh);
+	const fpSelMicMeta = fpSelMicEntry ? v3dGetMicMeta(fpSelMicEntry.micId) : null;
+	const fpSelMicShort = v3dShortMicName(fpSelMicMeta) || (fpSelMicEntry && fpSelMicEntry.micId ? String(fpSelMicEntry.micId).toUpperCase() : "");
+	const fpSelPerMic = Array.isArray(effMetrics.perMic)
+		? (effMetrics.perMic.find((m) => m && m.stripId === fpSelectedCh) || null)
+		: null;
+	const fpSelMicGbf = (!isBusTarget && fpSelPerMic && typeof fpSelPerMic.gbfDb === "number" && Number.isFinite(fpSelPerMic.gbfDb) && fpSelPerMic.gbfDb < 47)
+		? fpSelPerMic.gbfDb
+		: globalGbfDb;
+	const fpBadgeGbf = isBusTarget ? globalGbfDb : fpSelMicGbf;
+	const fpIsRinging = fpBadgeGbf <= 0 || (Boolean(effMetrics.ringAlert) && fpBadgeGbf < 3);
+	const fpIsGbfWarn = !fpIsRinging && fpBadgeGbf < 6;
+	const fpSelSensMvPa = (fpSelMicMeta && typeof fpSelMicMeta.sensitivityMvPa === "number") ? fpSelMicMeta.sensitivityMvPa : null;
+	const fpSelSensDbvPa = (fpSelPerMic && typeof fpSelPerMic.sensitivityDbvPa === "number" && Number.isFinite(fpSelPerMic.sensitivityDbvPa))
+		? fpSelPerMic.sensitivityDbvPa
+		: (fpSelSensMvPa ? Number((20 * Math.log10(fpSelSensMvPa / 1000)).toFixed(1)) : null);
+	const fpSelGainDb = (fpSelStrip && typeof fpSelStrip.gain === "number" && Number.isFinite(fpSelStrip.gain)) ? fpSelStrip.gain : 28;
+	const fpSelMeterDb = Number((fpMeters.strips && fpMeters.strips[fpSelectedCh]) ?? -48);
+	const fpSelIsClip = fpSelMeterDb >= -1 || (fpSelStrip && typeof fpSelStrip.gain === "number" && fpSelStrip.gain >= 50 && !fpSelStrip.pad);
+	const fpNearestGeqIdx = fpGeqFreqs.reduce((bestIdx, hz, idx) => (
+		Math.abs(Math.log2(Math.max(1, hz) / Math.max(1, fpWorstFbHz))) < Math.abs(Math.log2(Math.max(1, fpGeqFreqs[bestIdx]) / Math.max(1, fpWorstFbHz)))
+			? idx
+			: bestIdx
+	), 0);
+
 	const dispatchFpControl = (ev) => {
 		if (ctx && typeof ctx.applyControl === "function") ctx.applyControl(ev, "ui");
 	};
+	const handleFpSelectCh = (ch) => {
+		setLocalSelectedCh(ch);
+		setFpScreenOpen(true);
+		triggerFpScreenPulse();
+		maybeAutoSwitchFpBank(ch);
+		if (ctx && typeof ctx.applyControl === "function") {
+			ctx.applyControl({ control: "sel", ch }, "ui");
+		}
+		if (ctx && typeof ctx.setSelectedCh === "function") ctx.setSelectedCh(ch);
+		if (ctx && typeof ctx.setSelectedTarget === "function") {
+			ctx.setSelectedTarget({ kind: "ch", ch, bus: fpBusKey, control: "sel", source: "ui", at: Date.now() });
+		}
+	};
+	const handleFpSelectBus = (bus) => {
+		setFpScreenOpen(true);
+		triggerFpScreenPulse();
+		if (ctx && typeof ctx.applyControl === "function") {
+			ctx.applyControl({ control: "bus_sel", bus }, "ui");
+		}
+		if (ctx && typeof ctx.setBusMode === "function") ctx.setBusMode(bus);
+		if (ctx && typeof ctx.setSelectedTarget === "function") {
+			ctx.setSelectedTarget({ kind: "bus", bus, ch: fpSelectedCh, control: "bus_sel", source: "ui", at: Date.now() });
+		}
+	};
 	const fpFmtDb = (val) => {
 		const n = Number(val ?? -60);
-		if (n <= -59) return "-∞";
-		return `${n > 0 ? "+" : ""}${n.toFixed(0)}`;
+		if (!Number.isFinite(n) || n <= -59) return "-∞";
+		const rounded = Math.round(n);
+		if (rounded === 0) return "+0";
+		return `${rounded > 0 ? "+" : ""}${rounded}`;
 	};
-	const peqMiniPath = (() => {
-		if (!fpSelStrip || !fpSelStrip.peqEnabled || !Array.isArray(fpSelStrip.peqBands) || fpSelStrip.peqBands.length === 0) {
-			return "M 2 10 L 58 10";
-		}
-		const pts = fpSelStrip.peqBands.slice(0, 4).map((b, idx) => {
-			const px = 8 + idx * 14;
-			const py = v3dClamp(10 - (Number(b && b.gain) || 0) * 0.55, 2, 18);
-			return `${px.toFixed(1)} ${py.toFixed(1)}`;
-		});
-		return `M 2 10 L ${pts.join(" L ")} L 58 10`;
-	})();
+	const makeFpFaderHandlers = (target, currentDb, onChangeDb, onSelectTarget) => {
+		const key = target.kind === "bus" ? `bus-${target.bus}` : `ch-${target.ch}`;
+		const readDb = (el, clientY) => {
+			const rect = el.getBoundingClientRect();
+			const ratio = v3dClamp(1 - (clientY - rect.top) / Math.max(1, rect.height), 0, 1);
+			return Math.round(v3dFaderRatioToDb(ratio));
+		};
+		return {
+			onClick: (e) => {
+				e.stopPropagation();
+			},
+			onPointerDown: (e) => {
+				e.stopPropagation();
+				try { e.currentTarget.setPointerCapture?.(e.pointerId); } catch {}
+				const nextDb = readDb(e.currentTarget, e.clientY);
+				fpDragStateRef.current = { key, pointerId: e.pointerId, lastDb: nextDb };
+				setFpDragging({ key, db: nextDb });
+				if (typeof onSelectTarget === "function") onSelectTarget();
+				onChangeDb(nextDb);
+			},
+			onPointerMove: (e) => {
+				const stDrag = fpDragStateRef.current;
+				if (!stDrag || stDrag.key !== key) return;
+				e.stopPropagation();
+				const nextDb = readDb(e.currentTarget, e.clientY);
+				if (nextDb !== stDrag.lastDb) {
+					stDrag.lastDb = nextDb;
+					setFpDragging({ key, db: nextDb });
+					onChangeDb(nextDb);
+				}
+			},
+			onPointerUp: (e) => {
+				const stDrag = fpDragStateRef.current;
+				if (!stDrag || stDrag.key !== key) return;
+				e.stopPropagation();
+				try { e.currentTarget.releasePointerCapture?.(e.pointerId); } catch {}
+				fpDragStateRef.current = null;
+				setFpDragging(null);
+			},
+			onPointerCancel: (e) => {
+				const stDrag = fpDragStateRef.current;
+				if (!stDrag || stDrag.key !== key) return;
+				try { e.currentTarget.releasePointerCapture?.(e.pointerId); } catch {}
+				fpDragStateRef.current = null;
+				setFpDragging(null);
+			},
+			onWheel: (e) => {
+				e.stopPropagation();
+				if (typeof e.preventDefault === "function") e.preventDefault();
+				const delta = e.deltaY < 0 ? 1 : -1;
+				const base = Number.isFinite(Number(currentDb)) ? Number(currentDb) : -60;
+				const nextDb = Math.round(v3dClamp(base + delta, -60, 10));
+				if (typeof onSelectTarget === "function") onSelectTarget();
+				onChangeDb(nextDb);
+			}
+		};
+	};
+	const peqSvgW = 200;
+	const peqSvgH = 58;
+	const peqSvgPath = v3dBuildPeqCurvePath(fpSelStrip, peqSvgW, peqSvgH);
+	const peqBandsSafe = (fpSelStrip && Array.isArray(fpSelStrip.peqBands) && fpSelStrip.peqBands.length >= 4)
+		? fpSelStrip.peqBands.slice(0, 4)
+		: [
+			{ freq: 100, gain: 0, q: 1.4, type: "lowshelf" },
+			{ freq: 400, gain: 0, q: 1.4, type: "peaking" },
+			{ freq: 2000, gain: 0, q: 1.4, type: "peaking" },
+			{ freq: 8000, gain: 0, q: 1.4, type: "highshelf" }
+		];
+	const activePeqBandIdx = v3dClamp(fpSelectedPeqBand, 0, peqBandsSafe.length - 1);
+	const activePeqBand = peqBandsSafe[activePeqBandIdx] || peqBandsSafe[0];
+	const fpPeqLabels = ["LF", "LM", "HM", "HF"];
+	const fpShowFbMarker = globalGbfDb < 6 && Number.isFinite(fpWorstFbHz);
+	const fpFbMarkerX = v3dFreqToSvgX(fpWorstFbHz, peqSvgW);
 
 	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 		className: "grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch",
@@ -61919,7 +63054,7 @@ var Venue3D = ({
 						]
 					}),
 					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: `relative ${isFullscreen ? "flex-1 min-h-[460px]" : "h-[430px]"} bg-[#0B0E14] border border-[#222938] rounded overflow-hidden`,
+						className: `relative ${isFullscreen ? "flex-1 min-h-[460px]" : (isFirstPerson && fpExpanded ? "h-[580px]" : "h-[430px]")} bg-[#0B0E14] border border-[#222938] rounded overflow-hidden`,
 						children: [
 							/* @__PURE__ */ import_jsx_runtime.jsx("div", { ref: mountRef, "data-testid": "venue-3d-mount", className: "w-full h-full" }),
 							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -62011,268 +63146,906 @@ var Venue3D = ({
 								className: "sf-v3d-fp-console",
 								children: [
 									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-										className: "flex items-center justify-between gap-2 text-[10px] font-mono",
+										className: "sf-v3d-fp-hdr",
 										children: [
 											/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-												className: "flex items-center gap-1.5 text-[#E8EDF5] font-semibold",
+												className: "flex items-center gap-1.5 text-[#E8EDF5] font-semibold flex-wrap",
 												children: [
 													/* @__PURE__ */ import_jsx_runtime.jsx(SlidersVertical, { className: "w-3.5 h-3.5 text-[#38BDF8]" }),
-													/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "FP Mini Console" }),
+													/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "FOH Mini Console" }),
 													/* @__PURE__ */ import_jsx_runtime.jsx("span", {
 														className: `px-1.5 py-0.5 rounded text-[9px] border ${fpConn && fpConn.connected ? "bg-[#0D281F] border-[#10B981] text-[#A7F3D0]" : "bg-[#111622] border-[#2B3548] text-[#94A3B8]"}`,
 														children: fpConn && fpConn.connected ? `QU SYNC${fpConn.detectedModel ? ` (${fpConn.detectedModel})` : ""}` : "SIM"
+													}),
+													fpExpanded && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+														className: "flex items-center gap-1 ml-1",
+														children: [
+															["1-12", "1-12"],
+															["13-24", "13-24"],
+															["all", "ALL"]
+														].map(([bk, label]) => /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+															type: "button",
+															"data-testid": `venue-fp-bank-${bk}`,
+															onClick: () => setFpBank(bk),
+															className: `sf-v3d-fp-pill ${fpBank === bk ? "is-on" : ""}`,
+															children: label
+														}, bk))
 													})
 												]
 											}),
-											/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-												type: "button",
-												"data-testid": "venue-fp-toggle",
-												onClick: () => setFpExpanded((v) => !v),
-												className: "sf-v3d-btn",
-												children: fpExpanded ? "Collapse" : "Expand Console"
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex items-center gap-1.5",
+												children: [
+													fpExpanded && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+														type: "button",
+														"data-testid": "venue-fp-screen-toggle",
+														onClick: () => setFpScreenOpen((v) => !v),
+														className: `sf-v3d-fp-pill ${fpScreenOpen ? "is-on" : ""}`,
+														children: fpScreenOpen ? "Screen" : "Screen Off"
+													}),
+													/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+														type: "button",
+														"data-testid": "venue-fp-toggle",
+														onClick: () => setFpExpanded((v) => !v),
+														className: "sf-v3d-btn",
+														style: { padding: "2px 7px", fontSize: "9px" },
+														children: fpExpanded ? "Collapse" : "Expand Console"
+													})
+												]
 											})
 										]
 									}),
-									fpExpanded && /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, {
+									fpExpanded && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: `sf-v3d-fp-deck ${fpScreenOpen ? "" : "is-screen-hidden"}`,
 										children: [
 											/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-												className: "sf-v3d-fp-strips",
+												"data-testid": "venue-fp-fader-bank",
+												className: "sf-v3d-fp-bank",
 												children: [
-													activeInputIndices.map((ch) => {
-														const st = effStrips[ch] || {};
-														const faderVal = typeof st.fader === "number" ? st.fader : -60;
-														const faderPct = v3dClamp(((faderVal + 60) / 70) * 100, 0, 100);
-														const meterDb = Number((fpMeters.strips && fpMeters.strips[ch]) ?? -48);
-														const meterPct = v3dClamp(((meterDb + 54) / 54) * 100, 2, 100);
-														const meterColor = meterDb > -6 ? "#E53935" : meterDb > -18 ? "#F59E0B" : "#10B981";
-														const isSel = !isBusTarget && ch === fpSelectedCh;
-														const isScen = scenarioHighlight.offendingChs.has(ch);
-														return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-															"data-testid": `venue-fp-strip-${ch}`,
-															onClick: () => handleFpSelectCh(ch),
-															className: `sf-v3d-fp-strip ${isSel ? "is-selected" : ""} ${isScen ? "is-scenario" : ""}`,
-															children: [
-																/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-																	className: "w-full text-center text-[9px] text-[#CBD5E1] font-semibold truncate",
-																	title: st.name || `CH ${ch + 1}`,
-																	children: ["C", ch + 1]
-																}),
-																/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-																	className: "flex items-center gap-1.5 h-10",
-																	children: [
-																		/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																			className: "w-1.5 h-full bg-[#07090E] border border-[#1E2738] rounded-sm overflow-hidden flex flex-col justify-end",
-																			children: /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																				style: { height: `${meterPct}%`, backgroundColor: meterColor }
+													/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+														className: "sf-v3d-fp-strips",
+														children: visibleFpChannels.map((ch, idx) => {
+															const st = effStrips[ch] || {};
+															const dragKey = `ch-${ch}`;
+															const isDrag = Boolean(fpDragging && fpDragging.key === dragKey);
+															const rawFader = typeof st.fader === "number" ? st.fader : -60;
+															const faderVal = isDrag ? fpDragging.db : rawFader;
+															const faderPct = v3dDbToFaderPct(faderVal);
+															const meterDb = Number((fpMeters.strips && fpMeters.strips[ch]) ?? -48);
+															const meterPct = v3dClamp(((meterDb + 54) / 54) * 100, 2, 100);
+															const meterColor = meterDb > -6 ? "#E53935" : meterDb > -18 ? "#F59E0B" : "#10B981";
+															const isClipLed = meterDb >= -1 || (typeof st.gain === "number" && st.gain >= 50 && !st.pad);
+															const isFbkLed = fpWorstMicId === ch && globalGbfDb < 4;
+															const isSel = !isBusTarget && ch === fpSelectedCh;
+															const isScen = scenarioHighlight.offendingChs.has(ch);
+															const isHwMoving = fpHwGlowKey === dragKey;
+															const faderHandlers = makeFpFaderHandlers(
+																{ kind: "ch", ch },
+																rawFader,
+																(nextDb) => dispatchFpControl({ control: "fader", ch, db: nextDb }),
+																() => handleFpSelectCh(ch)
+															);
+															const shortName = st.name ? String(st.name).trim().slice(0, 6) : "";
+															return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																"data-testid": `venue-fp-strip-${ch}`,
+																onClick: () => handleFpSelectCh(ch),
+																className: `sf-v3d-fp-strip ${isSel ? "is-selected" : ""} ${isScen ? "is-scenario" : ""} ${isHwMoving ? "is-hw-moving" : ""}`,
+																children: [
+																	/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																		className: "w-full flex items-center justify-between gap-0.5 px-0.5",
+																		title: st.name || `CH ${ch + 1}`,
+																		children: [
+																			/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																				className: "text-[8.5px] text-[#E2E8F0] font-bold leading-none",
+																				children: ["C", ch + 1]
+																			}),
+																			/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																				className: "sf-v3d-fp-leds",
+																				children: [
+																					/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																						className: `sf-v3d-fp-led ${isClipLed ? "is-clip" : ""}`,
+																						title: "CLIP"
+																					}),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																						className: `sf-v3d-fp-led ${isFbkLed ? "is-fbk" : ""}`,
+																						title: "FBK"
+																					})
+																				]
 																			})
-																		}),
-																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-																			className: "w-2.5 h-full bg-[#07090E] border border-[#2B3548] rounded-sm relative overflow-hidden cursor-ns-resize",
+																		]
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																		className: "w-full text-center text-[7px] text-[#8E9BB0] leading-none truncate h-[8px]",
+																		title: st.name || `CH ${ch + 1}`,
+																		children: shortName || "\u00a0"
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																		type: "button",
+																		"data-testid": `venue-fp-sel-${ch}`,
+																		onClick: (e) => {
+																			e.stopPropagation();
+																			handleFpSelectCh(ch);
+																		},
+																		className: `sf-v3d-fp-sel-btn ${isSel ? "is-on" : ""}`,
+																		children: "SEL"
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																		className: "sf-v3d-fp-fader-row",
+																		children: [
+																			idx === 0 && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																				className: "sf-v3d-fp-ticks",
+																				children: [
+																					/* @__PURE__ */ import_jsx_runtime.jsx("span", { style: { bottom: "96%" }, children: "+10" }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("span", { style: { bottom: "75%" }, children: "0" }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("span", { style: { bottom: "53%" }, children: "-10" }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("span", { style: { bottom: "4%" }, children: "-∞" })
+																				]
+																			}),
+																			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																				className: "sf-v3d-fp-fader-well",
+																				...faderHandlers,
+																				children: [
+																					/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "sf-v3d-fp-fader-slot" }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("div", { style: { position: "absolute", left: 0, right: 0, bottom: "75%", height: "1px", background: "rgba(148,163,184,0.45)", pointerEvents: "none" } }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("div", { style: { position: "absolute", left: 2, right: 2, bottom: "53%", height: "1px", background: "rgba(100,116,139,0.35)", pointerEvents: "none" } }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																						className: "sf-v3d-fp-fader-fill",
+																						style: { height: `${faderPct}%` }
+																					}),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																						className: `sf-v3d-fp-cap ${isDrag ? "is-dragging" : ""}`,
+																						style: { bottom: `calc(${faderPct}% - 5px)` }
+																					})
+																				]
+																			}),
+																			/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																				className: "sf-v3d-fp-meter",
+																				children: /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																					style: { height: `${meterPct}%`, backgroundColor: meterColor }
+																				})
+																			})
+																		]
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																		className: "text-[8.5px] text-[#7DD3FC] tabular-nums leading-none",
+																		children: fpFmtDb(faderVal)
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																		className: "flex gap-0.5 w-full",
+																		children: [
+																			/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																				type: "button",
+																				onClick: (e) => {
+																					e.stopPropagation();
+																					handleFpSelectCh(ch);
+																					dispatchFpControl({ control: "mute", ch, mute: !st.mute });
+																				},
+																				className: `flex-1 py-0.5 rounded text-[7.5px] font-bold border leading-none ${st.mute ? "bg-[#7F1D1D] border-[#EF4444] text-[#FECACA]" : "bg-[#111622] border-[#263044] text-[#64748B]"}`,
+																				children: "M"
+																			}),
+																			/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																				type: "button",
+																				onClick: (e) => {
+																					e.stopPropagation();
+																					handleFpSelectCh(ch);
+																					dispatchFpControl({ control: "pafl", ch, value: !st.pafl });
+																				},
+																				className: `flex-1 py-0.5 rounded text-[7.5px] font-bold border leading-none ${st.pafl ? "bg-[#2E2109] border-[#F59E0B] text-[#FDE68A]" : "bg-[#111622] border-[#263044] text-[#64748B]"}`,
+																				children: "P"
+																			})
+																		]
+																	})
+																]
+															}, ch);
+														})
+													}),
+													/* @__PURE__ */ (() => {
+														const busDragKey = `bus-${fpBusKey}`;
+														const isBusDrag = Boolean(fpDragging && fpDragging.key === busDragKey);
+														const rawBusFader = typeof fpBusMaster.fader === "number" ? fpBusMaster.fader : 0;
+														const busFaderVal = isBusDrag ? fpDragging.db : rawBusFader;
+														const busFaderPct = v3dDbToFaderPct(busFaderVal);
+														const isBusHwMoving = fpHwGlowKey === busDragKey;
+														const busHandlers = makeFpFaderHandlers(
+															{ kind: "bus", bus: fpBusKey },
+															rawBusFader,
+															(nextDb) => dispatchFpControl({ control: "bus_fader", bus: fpBusKey, db: nextDb }),
+															() => handleFpSelectBus(fpBusKey)
+														);
+														return /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+															className: "sf-v3d-fp-bus-wrap",
+															children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																"data-testid": "venue-fp-bus-master",
+																onClick: () => handleFpSelectBus(fpBusKey),
+																className: `sf-v3d-fp-strip ${isBusTarget ? "is-selected" : ""} ${isBusHwMoving ? "is-hw-moving" : ""}`,
+																children: [
+																	/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																		className: "sf-v3d-fp-bus-pills",
+																		children: ["LR", "M1", "M2", "MTX1"].map((bk) => /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																			type: "button",
 																			onClick: (e) => {
 																				e.stopPropagation();
-																				const rect = e.currentTarget.getBoundingClientRect();
-																				const ratio = v3dClamp(1 - (e.clientY - rect.top) / Math.max(1, rect.height), 0, 1);
-																				const nextDb = Math.round(-60 + ratio * 70);
-																				dispatchFpControl({ control: "fader", ch, db: nextDb });
+																				handleFpSelectBus(bk);
 																			},
+																			className: `sf-v3d-fp-bus-pill ${fpBusKey === bk ? "is-on" : ""}`,
+																			children: bk
+																		}, bk))
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																		className: "w-full text-center text-[8px] text-[#FDE68A] font-bold truncate leading-none",
+																		title: fpBusLabel,
+																		children: fpBusKey
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																		type: "button",
+																		"data-testid": "venue-fp-bus-sel",
+																		onClick: (e) => {
+																			e.stopPropagation();
+																			handleFpSelectBus(fpBusKey);
+																		},
+																		className: `sf-v3d-fp-sel-btn ${isBusTarget ? "is-on" : ""}`,
+																		children: "SEL"
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																		className: "sf-v3d-fp-fader-row",
+																		children: [
+																			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																				className: "sf-v3d-fp-ticks",
+																				children: [
+																					/* @__PURE__ */ import_jsx_runtime.jsx("span", { style: { bottom: "96%" }, children: "+10" }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("span", { style: { bottom: "75%" }, children: "0" }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("span", { style: { bottom: "53%" }, children: "-10" }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("span", { style: { bottom: "4%" }, children: "-∞" })
+																				]
+																			}),
+																			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																				className: "sf-v3d-fp-fader-well",
+																				style: { width: "16px" },
+																				...busHandlers,
+																				children: [
+																					/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "sf-v3d-fp-fader-slot" }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("div", { style: { position: "absolute", left: 0, right: 0, bottom: "75%", height: "1px", background: "rgba(253,230,138,0.45)", pointerEvents: "none" } }),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																						className: "sf-v3d-fp-fader-fill is-bus",
+																						style: { height: `${busFaderPct}%` }
+																					}),
+																					/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																						className: `sf-v3d-fp-cap is-bus ${isBusDrag ? "is-dragging" : ""}`,
+																						style: { bottom: `calc(${busFaderPct}% - 5px)` }
+																					})
+																				]
+																			})
+																		]
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																		className: "text-[8.5px] text-[#FDE68A] tabular-nums leading-none",
+																		children: fpFmtDb(busFaderVal)
+																	}),
+																	/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																		type: "button",
+																		onClick: (e) => {
+																			e.stopPropagation();
+																			handleFpSelectBus(fpBusKey);
+																			dispatchFpControl({ control: "bus_mute", bus: fpBusKey, mute: !fpBusMaster.mute });
+																		},
+																		className: `w-full py-0.5 rounded text-[7.5px] font-bold border leading-none ${fpBusMaster.mute ? "bg-[#7F1D1D] border-[#EF4444] text-[#FECACA]" : "bg-[#111622] border-[#263044] text-[#64748B]"}`,
+																		children: "M"
+																	})
+																]
+															})
+														});
+													})()
+												]
+											}),
+											fpScreenOpen && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												"data-testid": "venue-fp-processing-rect",
+												className: `sf-v3d-fp-proc-rect ${fpScreenPulse ? "is-screen-pulse" : ""}`,
+												children: [
+													/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "flex items-center justify-between gap-1.5 min-w-0",
+														children: [
+															/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																className: "flex items-center gap-1.5 min-w-0 truncate",
+																children: [
+																	/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																		className: `${isBusTarget ? "text-[#FDE68A]" : "text-[#7DD3FC]"} font-bold truncate`,
+																		children: isBusTarget
+																			? `BUS ${fpBusKey}${fpBusLabel && fpBusLabel !== fpBusKey ? ` · ${fpBusLabel}` : ""}`
+																			: `CH ${String(fpSelectedCh + 1).padStart(2, "0")}${fpSelStrip && fpSelStrip.name ? ` · ${fpSelStrip.name}` : ""}`
+																	}),
+																	!isBusTarget && fpSelMicShort && /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																		className: "px-1 py-0.2 rounded bg-[#101827] border border-[#2A3954] text-[#BAE6FD] text-[8px] font-semibold shrink-0",
+																		children: fpSelMicShort
+																	})
+																]
+															}),
+															/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																"data-testid": "venue-fp-gbf-badge",
+																className: `sf-v3d-fp-gbf-badge ${fpIsRinging ? "is-ring" : (fpIsGbfWarn ? "is-warn" : "")}`,
+																children: fpIsRinging
+																	? `RING ${v3dFmtHz(fpWorstFbHz)}`
+																	: `GBF ${fpBadgeGbf >= 0 ? "+" : ""}${fpBadgeGbf.toFixed(1)} dB${wallSharePct != null ? ` · Walls ${wallSharePct}%` : ""}`
+															})
+														]
+													}),
+													isBusTarget
+														? /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+															className: "flex flex-col gap-1.5 flex-1 justify-between",
+															children: [
+																/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																	className: "flex flex-wrap items-center gap-1.5",
+																	children: [
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																			className: "tabular-nums text-[#7DD3FC] font-bold text-[9.5px]",
+																			children: ["MASTER ", fpFmtDb(fpBusMaster.fader), " dB"]
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																			type: "button",
+																			onClick: () => dispatchFpControl({ control: "bus_mute", bus: fpBusKey, mute: !fpBusMaster.mute }),
+																			className: `px-1.5 py-0.5 rounded border text-[8.5px] font-bold ${fpBusMaster.mute ? "bg-[#7F1D1D] border-[#EF4444] text-[#FECACA]" : "bg-[#131924] border-[#263044] text-[#94A3B8]"}`,
+																			children: fpBusMaster.mute ? "MUTED" : "MUTE"
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																			type: "button",
+																			onClick: () => dispatchFpControl({ control: "delay_in", bus: fpBusKey, enabled: !fpBusMaster.delayEnabled }),
+																			className: `px-1.5 py-0.5 rounded border text-[8.5px] font-semibold ${fpBusMaster.delayEnabled ? "bg-[#0D2436] border-[#22A7F0] text-[#BAE6FD]" : "bg-[#131924] border-[#263044] text-[#64748B]"}`,
+																			children: fpBusMaster.delayEnabled
+																				? `DELAY ${Math.round(fpBusMaster.delayMs ?? 0)} ms (ideal ${Math.round(effMetrics.idealDelayMs ?? 0)} ms)`
+																				: `DELAY OFF (ideal ${Math.round(effMetrics.idealDelayMs ?? 0)} ms)`
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																			type: "range",
+																			min: 0,
+																			max: 120,
+																			step: 1,
+																			"aria-label": "Bus Delay ms",
+																			value: Math.round(v3dClamp(fpBusMaster.delayMs ?? 0, 0, 120)),
+																			onChange: (e) => dispatchFpControl({ control: "delay_time", bus: fpBusKey, delayMs: Number(e.target.value) }),
+																			className: "sf-v3d-fp-range w-14"
+																		}),
+																		typeof effMetrics.nom === "number" && /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																			className: "text-[8px] text-[#94A3B8] tabular-nums ml-auto",
+																			children: ["NOM ", effMetrics.nom]
+																		})
+																	]
+																}),
+																/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																	className: "flex flex-col gap-0.5",
+																	children: [
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex items-center justify-between text-[8px] text-[#94A3B8]",
 																			children: [
-																				/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																					className: "absolute left-0 right-0 bottom-0 bg-[#22A7F0]/35",
-																					style: { height: `${faderPct}%` }
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																					className: fpBusGeqCuts.length > 0 ? "text-[#A7F3D0]" : "text-[#64748B]",
+																					children: ["GEQ ", fpBusGeqCuts.length > 0 ? fpBusGeqCuts.join(" ") : "FLAT"]
 																				}),
-																				/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																					className: "absolute left-0 right-0 h-1 bg-[#E2E8F0] rounded-sm",
-																					style: { bottom: `calc(${faderPct}% - 2px)` }
+																				/* @__PURE__ */ import_jsx_runtime.jsx("span", { className: "text-[#64748B]", children: "Click band to notch" })
+																			]
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																			"data-testid": "venue-fp-bus-geq",
+																			className: "sf-v3d-fp-geq",
+																			children: fpGeqFreqs.map((hz, gi) => {
+																				const db = Number(fpBusGeqMap[hz] ?? fpBusGeqMap[String(hz)] ?? 0);
+																				const isRingBand = globalGbfDb < 6 && gi === fpNearestGeqIdx;
+																				const pct = v3dClamp(Math.abs(db) / 15 * 48, 0, 48);
+																				const barStyle = db < -0.2
+																					? { position: "absolute", left: "1px", right: "1px", top: "50%", height: `${pct}%`, background: "#10B981", borderRadius: "1px" }
+																					: (db > 0.2
+																						? { position: "absolute", left: "1px", right: "1px", bottom: "50%", height: `${pct}%`, background: "#F59E0B", borderRadius: "1px" }
+																						: { position: "absolute", left: "1px", right: "1px", top: "calc(50% - 1px)", height: "2px", background: isRingBand ? "#EF4444" : "#334155" });
+																				return /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					title: `${v3dFmtHz(hz)}: ${db >= 0 ? "+" : ""}${db.toFixed(0)} dB`,
+																					onClick: () => {
+																						const nextCut = db <= -12 ? 0 : (db - 3);
+																						dispatchFpControl({ control: "geq_band", bus: fpBusKey, bandIdx: gi, hz, db: nextCut });
+																					},
+																					className: `sf-v3d-fp-geq-col ${isRingBand ? "is-ring" : ""}`,
+																					children: /* @__PURE__ */ import_jsx_runtime.jsx("span", { style: barStyle })
+																				}, hz);
+																			})
+																		})
+																	]
+																})
+															]
+														})
+														: (fpSelStrip && /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, {
+															children: [
+																/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																	className: "sf-v3d-fp-lcd-tabs",
+																	children: [
+																		["overview", "Overview", "venue-fp-screen-tab-overview"],
+																		["preamp", "Preamp", "venue-fp-screen-tab-preamp"],
+																		["peq", "PEQ", "venue-fp-screen-tab-peq"],
+																		["dyn", "Dyn", "venue-fp-screen-tab-dyn"],
+																		["sends", "Sends", "venue-fp-screen-tab-sends"]
+																	].map(([tk, label, tid]) => /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																		type: "button",
+																		"data-testid": tid,
+																		onClick: () => setFpScreenTab(tk),
+																		className: `sf-v3d-fp-lcd-tab ${fpScreenTab === tk ? "is-on" : ""}`,
+																		children: label
+																	}, tk))
+																}),
+																fpScreenTab === "overview" && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																	className: "flex flex-col gap-1 flex-1 justify-between",
+																	children: [
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex flex-wrap items-center gap-1 text-[8.5px]",
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																					className: "text-[#E2E8F0] tabular-nums font-semibold",
+																					children: ["GAIN ", fpSelGainDb >= 0 ? "+" : "", Math.round(fpSelGainDb), "dB"]
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: -5,
+																					max: 60,
+																					step: 1,
+																					"data-testid": "venue-fp-proc-gain",
+																					"aria-label": "Preamp Gain dB",
+																					value: Math.round(v3dClamp(fpSelGainDb, -5, 60)),
+																					onChange: (e) => dispatchFpControl({ control: "preamp_gain", ch: fpSelectedCh, gainDb: Number(e.target.value) }),
+																					className: "sf-v3d-fp-range w-16"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "phantom", ch: fpSelectedCh, value: !fpSelStrip.phantom }),
+																					className: `px-1 rounded border text-[8px] ${fpSelStrip.phantom ? "bg-[#7F1D1D] border-[#EF4444] text-[#FECACA]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: "+48V"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "pad", ch: fpSelectedCh, value: !fpSelStrip.pad }),
+																					className: `px-1 rounded border text-[8px] ${fpSelStrip.pad ? "bg-[#2E2109] border-[#F59E0B] text-[#FDE68A]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: "PAD"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "polarity", ch: fpSelectedCh, value: !fpSelStrip.polarity }),
+																					className: `px-1 rounded border text-[8px] ${fpSelStrip.polarity ? "bg-[#1E293B] border-[#38BDF8] text-[#7DD3FC]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: "Ø"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "hpf_in", ch: fpSelectedCh, value: !fpSelStrip.hpf }),
+																					className: `px-1 rounded border text-[8px] ${fpSelStrip.hpf ? "bg-[#0D2436] border-[#22A7F0] text-[#BAE6FD]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: fpSelStrip.hpf ? `HPF ${Math.round(fpSelStrip.hpfHz ?? 80)}` : "HPF"
+																				}),
+																				fpSelIsClip && /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																					className: "px-1 rounded bg-[#7F1D1D] border border-[#EF4444] text-[#FEE2E2] text-[7.5px] font-bold",
+																					children: "CLIP"
+																				})
+																			]
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "grid gap-1.5 items-center",
+																			style: { gridTemplateColumns: "minmax(0, 1.35fr) minmax(0, 1fr)" },
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																					className: "relative flex flex-col gap-0.5 cursor-pointer",
+																					onClick: () => setFpScreenTab("peq"),
+																					title: "Click to edit 4-Band PEQ",
+																					children: [
+																						/* @__PURE__ */ import_jsx_runtime.jsxs("svg", {
+																							"data-testid": "venue-fp-peq-svg",
+																							width: peqSvgW,
+																							height: peqSvgH,
+																							viewBox: `0 0 ${peqSvgW} ${peqSvgH}`,
+																							className: "w-full h-[54px] bg-[#04070D] border border-[#1C273B] rounded",
+																							children: [
+																								/* @__PURE__ */ import_jsx_runtime.jsx("line", { x1: 0, y1: peqSvgH * 0.5, x2: peqSvgW, y2: peqSvgH * 0.5, stroke: "#243249", strokeWidth: 1 }),
+																								[100, 1000, 10000].map((hz) => /* @__PURE__ */ import_jsx_runtime.jsxs("g", {
+																									children: [
+																										/* @__PURE__ */ import_jsx_runtime.jsx("line", { x1: v3dFreqToSvgX(hz, peqSvgW), y1: 0, x2: v3dFreqToSvgX(hz, peqSvgW), y2: peqSvgH, stroke: "#182334", strokeWidth: 1, strokeDasharray: "2 2" }),
+																										/* @__PURE__ */ import_jsx_runtime.jsx("text", { x: v3dFreqToSvgX(hz, peqSvgW) + 2, y: peqSvgH - 3, fill: "#475569", fontSize: "7", children: hz >= 1000 ? `${hz / 1000}k` : String(hz) })
+																									]
+																								}, hz)),
+																								fpShowFbMarker && /* @__PURE__ */ import_jsx_runtime.jsx("line", {
+																									x1: fpFbMarkerX,
+																									y1: 0,
+																									x2: fpFbMarkerX,
+																									y2: peqSvgH,
+																									stroke: "#EF4444",
+																									strokeWidth: 1.5,
+																									strokeDasharray: "3 2",
+																									className: "sf-v3d-fb-marker"
+																								}),
+																								/* @__PURE__ */ import_jsx_runtime.jsx("path", {
+																									d: peqSvgPath,
+																									fill: "none",
+																									stroke: fpSelStrip.peqEnabled ? "#10B981" : (fpSelStrip.hpf ? "#38BDF8" : "#475569"),
+																									strokeWidth: 1.7
+																								}),
+																								peqBandsSafe.map((b, bi) => {
+																									const bx = v3dFreqToSvgX(b.freq || 1000, peqSvgW);
+																									const by = v3dClamp(peqSvgH * 0.5 - ((fpSelStrip.peqEnabled ? (Number(b.gain) || 0) : 0) / 18) * (peqSvgH * 0.5 - 2), 3, peqSvgH - 3);
+																									return /* @__PURE__ */ import_jsx_runtime.jsx("circle", {
+																										cx: bx,
+																										cy: by,
+																										r: 2.6,
+																										fill: fpSelStrip.peqEnabled ? V3D_PEQ_COLORS[bi] : "#475569",
+																										stroke: "#04070D",
+																										strokeWidth: 0.8
+																									}, bi);
+																								})
+																							]
+																						}),
+																						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																							className: "flex items-center justify-between text-[7.5px]",
+																							children: [
+																								/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																									className: fpSelStrip.peqEnabled ? "text-[#A7F3D0] font-semibold" : "text-[#64748B]",
+																									children: ["PEQ ", fpSelStrip.peqEnabled ? "IN" : "BYP"]
+																								}),
+																								/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																									className: "text-[#94A3B8] tabular-nums",
+																									children: peqBandsSafe.map((b, bi) => `${fpPeqLabels[bi]}:${(Number(b.gain) || 0) >= 0 ? "+" : ""}${Number(b.gain || 0).toFixed(0)}`).join(" ")
+																								})
+																							]
+																						})
+																					]
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																					className: "flex flex-col gap-1 text-[8px] min-w-0",
+																					children: [
+																						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																							className: "flex items-center justify-between gap-1",
+																							children: [
+																								/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																									className: fpSelStrip.gateEnabled ? "text-[#7DD3FC]" : "text-[#64748B]",
+																									children: fpSelStrip.gateEnabled ? `GATE ${Math.round(fpSelStrip.gateThresh ?? -40)}` : "GATE OFF"
+																								}),
+																								/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+																									className: fpSelStrip.compEnabled ? "text-[#FDE68A]" : "text-[#64748B]",
+																									children: fpSelStrip.compEnabled ? `COMP ${fpSelStrip.compRatio ?? 2}:1` : "COMP OFF"
+																								})
+																							]
+																						}),
+																						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																							className: "flex items-center gap-1",
+																							children: [
+																								/* @__PURE__ */ import_jsx_runtime.jsx("span", { className: "text-[#F59E0B] text-[7.5px] font-bold w-4", children: "GR" }),
+																								/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																									className: "flex-1 h-2 bg-[#0A101B] border border-[#1E2A3F] rounded-sm overflow-hidden flex justify-end",
+																									children: /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																										style: {
+																											width: `${v3dClamp((Math.abs(fpSelGrDb) / 18) * 100, 0, 100)}%`,
+																											background: "linear-gradient(90deg,#EF4444,#F59E0B)",
+																											transition: "width 80ms linear"
+																										}
+																									})
+																								}),
+																								/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+																									className: "text-[#FDE68A] tabular-nums w-7 text-right",
+																									children: [Math.abs(fpSelGrDb).toFixed(1)]
+																								})
+																							]
+																						}),
+																						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																							className: "flex flex-wrap gap-x-2 gap-y-0.5 text-[7.5px] text-[#94A3B8] tabular-nums pt-0.5 border-t border-[#172133]",
+																							children: [
+																								/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: fpSelStrip.lrAssign !== false ? "text-[#7DD3FC]" : "text-[#64748B]", children: ["LR ", fpSelStrip.lrAssign !== false ? "ON" : "OFF"] }),
+																								/* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: ["P ", Math.round(fpSelStrip.pan ?? 0)] }),
+																								/* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: ["M1 ", fpFmtDb(fpSelStrip.sends && fpSelStrip.sends.M1)] }),
+																								/* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: ["M2 ", fpFmtDb(fpSelStrip.sends && fpSelStrip.sends.M2)] }),
+																								/* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: ["FX1 ", fpFmtDb(fpSelStrip.sends && fpSelStrip.sends.FX1)] }),
+																								/* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: ["MTX ", fpFmtDb(fpSelStrip.sends && fpSelStrip.sends.MTX1)] })
+																							]
+																						})
+																					]
 																				})
 																			]
 																		})
 																	]
 																}),
-																/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																	className: "text-[9px] text-[#7DD3FC] tabular-nums",
-																	children: fpFmtDb(faderVal)
-																}),
-																/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-																	className: "flex gap-0.5 w-full",
+																fpScreenTab === "preamp" && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																	className: "flex flex-col gap-1.5 flex-1 justify-center text-[8.5px]",
 																	children: [
-																		/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-																			type: "button",
-																			onClick: (e) => {
-																				e.stopPropagation();
-																				dispatchFpControl({ control: "mute", ch, mute: !st.mute });
-																			},
-																			className: `flex-1 py-0.5 rounded text-[8px] font-bold border ${st.mute ? "bg-[#7F1D1D] border-[#EF4444] text-[#FECACA]" : "bg-[#111622] border-[#263044] text-[#64748B]"}`,
-																			children: "M"
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex items-center gap-2",
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: "w-16 text-[#E2E8F0] font-bold tabular-nums", children: ["GAIN ", fpSelGainDb >= 0 ? "+" : "", Math.round(fpSelGainDb), "dB"] }),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: -5,
+																					max: 60,
+																					step: 1,
+																					"data-testid": "venue-fp-proc-gain",
+																					value: Math.round(v3dClamp(fpSelGainDb, -5, 60)),
+																					onChange: (e) => dispatchFpControl({ control: "preamp_gain", ch: fpSelectedCh, gainDb: Number(e.target.value) }),
+																					className: "sf-v3d-fp-range flex-1"
+																				}),
+																				fpSelIsClip && /* @__PURE__ */ import_jsx_runtime.jsx("span", { className: "px-1 rounded bg-[#7F1D1D] border border-[#EF4444] text-[#FEE2E2] text-[8px] font-bold", children: "CLIP" })
+																			]
 																		}),
-																		/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-																			type: "button",
-																			onClick: (e) => {
-																				e.stopPropagation();
-																				dispatchFpControl({ control: "pafl", ch, value: !st.pafl });
-																			},
-																			className: `flex-1 py-0.5 rounded text-[8px] font-bold border ${st.pafl ? "bg-[#2E2109] border-[#F59E0B] text-[#FDE68A]" : "bg-[#111622] border-[#263044] text-[#64748B]"}`,
-																			children: "P"
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex flex-wrap items-center gap-1.5",
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "phantom", ch: fpSelectedCh, value: !fpSelStrip.phantom }),
+																					className: `px-1.5 py-0.5 rounded border text-[8.5px] font-bold ${fpSelStrip.phantom ? "bg-[#7F1D1D] border-[#EF4444] text-[#FECACA]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: "+48V"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "pad", ch: fpSelectedCh, value: !fpSelStrip.pad }),
+																					className: `px-1.5 py-0.5 rounded border text-[8.5px] font-bold ${fpSelStrip.pad ? "bg-[#2E2109] border-[#F59E0B] text-[#FDE68A]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: "PAD"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "polarity", ch: fpSelectedCh, value: !fpSelStrip.polarity }),
+																					className: `px-1.5 py-0.5 rounded border text-[8.5px] font-bold ${fpSelStrip.polarity ? "bg-[#0D2436] border-[#38BDF8] text-[#7DD3FC]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: "Ø POL"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "hpf_in", ch: fpSelectedCh, value: !fpSelStrip.hpf }),
+																					className: `px-1.5 py-0.5 rounded border text-[8.5px] font-bold ${fpSelStrip.hpf ? "bg-[#0D2436] border-[#22A7F0] text-[#BAE6FD]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: fpSelStrip.hpf ? `HPF ${Math.round(fpSelStrip.hpfHz ?? 80)}Hz` : "HPF OFF"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: 20,
+																					max: 400,
+																					step: 5,
+																					value: Math.round(v3dClamp(fpSelStrip.hpfHz ?? 80, 20, 400)),
+																					onChange: (e) => dispatchFpControl({ control: "hpf_freq", ch: fpSelectedCh, hz: Number(e.target.value) }),
+																					className: "sf-v3d-fp-range w-20"
+																				})
+																			]
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "text-[8px] text-[#94A3B8] tabular-nums",
+																			children: [
+																				"Mic Sens: ",
+																				fpSelSensMvPa != null ? `${fpSelSensMvPa} mV/Pa` : "—",
+																				fpSelSensDbvPa != null ? ` (${fpSelSensDbvPa} dBV/Pa)` : ""
+																			]
+																		})
+																	]
+																}),
+																fpScreenTab === "peq" && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																	className: "flex flex-col gap-1 flex-1 justify-between",
+																	children: [
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex items-center gap-1.5",
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("svg", {
+																					"data-testid": "venue-fp-peq-svg",
+																					width: peqSvgW,
+																					height: peqSvgH,
+																					viewBox: `0 0 ${peqSvgW} ${peqSvgH}`,
+																					className: "flex-1 h-[48px] bg-[#04070D] border border-[#1C273B] rounded",
+																					children: [
+																						/* @__PURE__ */ import_jsx_runtime.jsx("line", { x1: 0, y1: peqSvgH * 0.5, x2: peqSvgW, y2: peqSvgH * 0.5, stroke: "#243249", strokeWidth: 1 }),
+																						[100, 1000, 10000].map((hz) => /* @__PURE__ */ import_jsx_runtime.jsxs("g", {
+																							children: [
+																								/* @__PURE__ */ import_jsx_runtime.jsx("line", { x1: v3dFreqToSvgX(hz, peqSvgW), y1: 0, x2: v3dFreqToSvgX(hz, peqSvgW), y2: peqSvgH, stroke: "#182334", strokeWidth: 1, strokeDasharray: "2 2" }),
+																								/* @__PURE__ */ import_jsx_runtime.jsx("text", { x: v3dFreqToSvgX(hz, peqSvgW) + 2, y: peqSvgH - 3, fill: "#475569", fontSize: "7", children: hz >= 1000 ? `${hz / 1000}k` : String(hz) })
+																							]
+																						}, hz)),
+																						fpShowFbMarker && /* @__PURE__ */ import_jsx_runtime.jsx("line", { x1: fpFbMarkerX, y1: 0, x2: fpFbMarkerX, y2: peqSvgH, stroke: "#EF4444", strokeWidth: 1.5, strokeDasharray: "3 2", className: "sf-v3d-fb-marker" }),
+																						/* @__PURE__ */ import_jsx_runtime.jsx("path", { d: peqSvgPath, fill: "none", stroke: fpSelStrip.peqEnabled ? "#10B981" : (fpSelStrip.hpf ? "#38BDF8" : "#475569"), strokeWidth: 1.7 }),
+																						peqBandsSafe.map((b, bi) => {
+																							const bx = v3dFreqToSvgX(b.freq || 1000, peqSvgW);
+																							const by = v3dClamp(peqSvgH * 0.5 - ((fpSelStrip.peqEnabled ? (Number(b.gain) || 0) : 0) / 18) * (peqSvgH * 0.5 - 2), 3, peqSvgH - 3);
+																							return /* @__PURE__ */ import_jsx_runtime.jsx("circle", { cx: bx, cy: by, r: bi === activePeqBandIdx ? 3.5 : 2.3, fill: fpSelStrip.peqEnabled ? V3D_PEQ_COLORS[bi] : "#475569", stroke: "#04070D", strokeWidth: 0.9 }, bi);
+																						})
+																					]
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "peq_in", ch: fpSelectedCh, enabled: !fpSelStrip.peqEnabled }),
+																					className: `px-1.5 py-1 rounded border text-[8px] font-bold shrink-0 ${fpSelStrip.peqEnabled ? "bg-[#0D281F] border-[#10B981] text-[#A7F3D0]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: fpSelStrip.peqEnabled ? "PEQ IN" : "PEQ BYP"
+																				})
+																			]
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex items-center gap-1",
+																			children: [
+																				peqBandsSafe.map((b, bi) => /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+																					type: "button",
+																					onClick: () => setFpSelectedPeqBand(bi),
+																					className: `flex-1 px-1 py-0.5 rounded border text-[7.5px] font-bold tabular-nums ${bi === activePeqBandIdx ? "bg-[#132236] text-[#E2E8F0]" : "bg-[#0B101A] border-[#1E2A3F] text-[#7D8DA6]"}`,
+																					style: bi === activePeqBandIdx ? { borderColor: V3D_PEQ_COLORS[bi] } : void 0,
+																					children: [fpPeqLabels[bi], " ", (Number(b.gain) || 0) >= 0 ? "+" : "", Number(b.gain || 0).toFixed(0)]
+																				}, bi)),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: -15,
+																					max: 15,
+																					step: 1,
+																					"aria-label": "PEQ Band Gain",
+																					value: Math.round(v3dClamp(Number(activePeqBand.gain) || 0, -15, 15)),
+																					onChange: (e) => dispatchFpControl({ control: "peq_gain", ch: fpSelectedCh, band: activePeqBandIdx, gain: Number(e.target.value) }),
+																					className: "sf-v3d-fp-range w-20"
+																				})
+																			]
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex items-center gap-1.5 text-[7.5px] text-[#94A3B8] tabular-nums",
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: "w-14", children: ["F ", v3dFmtHz(activePeqBand.freq || 1000)] }),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: 0,
+																					max: 100,
+																					step: 1,
+																					"aria-label": "PEQ Band Frequency",
+																					value: Math.round(v3dClamp((Math.log10(Math.max(20, Number(activePeqBand.freq) || 1000) / 20) / 3) * 100, 0, 100)),
+																					onChange: (e) => {
+																						const hz = Math.round(20 * Math.pow(1000, Number(e.target.value) / 100));
+																						dispatchFpControl({ control: "peq_freq", ch: fpSelectedCh, band: activePeqBandIdx, freq: hz });
+																					},
+																					className: "sf-v3d-fp-range flex-1"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: "w-10 text-right", children: ["Q ", Number(activePeqBand.q || 1.4).toFixed(1)] }),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: 0.5,
+																					max: 10,
+																					step: 0.1,
+																					"aria-label": "PEQ Band Q",
+																					value: v3dClamp(Number(activePeqBand.q) || 1.4, 0.5, 10),
+																					onChange: (e) => dispatchFpControl({ control: "peq_q", ch: fpSelectedCh, band: activePeqBandIdx, q: Number(e.target.value) }),
+																					className: "sf-v3d-fp-range w-14"
+																				})
+																			]
+																		})
+																	]
+																}),
+																fpScreenTab === "dyn" && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																	className: "flex flex-col gap-1 flex-1 justify-center text-[8px]",
+																	children: [
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex items-center gap-1.5",
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "gate_in", ch: fpSelectedCh, enabled: !fpSelStrip.gateEnabled }),
+																					className: `px-1.5 py-0.5 rounded border font-bold w-14 ${fpSelStrip.gateEnabled ? "bg-[#0D2436] border-[#38BDF8] text-[#7DD3FC]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: fpSelStrip.gateEnabled ? "GATE IN" : "GATE"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: "w-12 text-[#94A3B8] tabular-nums", children: [Math.round(fpSelStrip.gateThresh ?? -40), " dB"] }),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: -60,
+																					max: 0,
+																					step: 1,
+																					value: Math.round(v3dClamp(fpSelStrip.gateThresh ?? -40, -60, 0)),
+																					onChange: (e) => dispatchFpControl({ control: "gate_thresh", ch: fpSelectedCh, threshold: Number(e.target.value) }),
+																					className: "sf-v3d-fp-range flex-1"
+																				})
+																			]
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex items-center gap-1.5",
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "comp_in", ch: fpSelectedCh, enabled: !fpSelStrip.compEnabled }),
+																					className: `px-1.5 py-0.5 rounded border font-bold w-14 ${fpSelStrip.compEnabled ? "bg-[#2E2109] border-[#F59E0B] text-[#FDE68A]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: fpSelStrip.compEnabled ? "COMP IN" : "COMP"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: "w-12 text-[#FDE68A] tabular-nums", children: [Math.round(fpSelStrip.compThresh ?? 0), " dB"] }),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: -40,
+																					max: 0,
+																					step: 1,
+																					value: Math.round(v3dClamp(fpSelStrip.compThresh ?? 0, -40, 0)),
+																					onChange: (e) => dispatchFpControl({ control: "comp_thresh", ch: fpSelectedCh, threshold: Number(e.target.value) }),
+																					className: "sf-v3d-fp-range flex-1"
+																				})
+																			]
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex items-center gap-2",
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: "text-[#CBD5E1] tabular-nums", children: ["Ratio ", Number(fpSelStrip.compRatio ?? 2).toFixed(1), ":1"] }),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: 1,
+																					max: 20,
+																					step: 0.5,
+																					value: v3dClamp(Number(fpSelStrip.compRatio ?? 2), 1, 20),
+																					onChange: (e) => dispatchFpControl({ control: "comp_ratio", ch: fpSelectedCh, ratio: Number(e.target.value) }),
+																					className: "sf-v3d-fp-range w-16"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: "text-[#CBD5E1] tabular-nums", children: ["Mkup +", Math.round(fpSelStrip.compMakeupDb ?? 0), "dB"] }),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: 0,
+																					max: 18,
+																					step: 1,
+																					value: Math.round(v3dClamp(fpSelStrip.compMakeupDb ?? 0, 0, 18)),
+																					onChange: (e) => dispatchFpControl({ control: "comp_makeup", ch: fpSelectedCh, makeupDb: Number(e.target.value) }),
+																					className: "sf-v3d-fp-range w-14"
+																				})
+																			]
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex items-center gap-1.5",
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsx("span", { className: "text-[#F59E0B] font-bold w-5", children: "GR" }),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																					className: "flex-1 h-2 bg-[#0A101B] border border-[#1E2A3F] rounded-sm overflow-hidden flex justify-end",
+																					children: /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																						style: {
+																							width: `${v3dClamp((Math.abs(fpSelGrDb) / 18) * 100, 0, 100)}%`,
+																							background: "linear-gradient(90deg,#EF4444,#F59E0B)",
+																							transition: "width 80ms linear"
+																						}
+																					})
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: "text-[#FDE68A] tabular-nums w-9 text-right", children: [Math.abs(fpSelGrDb).toFixed(1), "dB"] })
+																			]
+																		})
+																	]
+																}),
+																fpScreenTab === "sends" && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																	className: "flex flex-col gap-1 flex-1 justify-center text-[8px]",
+																	children: [
+																		/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																			className: "flex items-center gap-2",
+																			children: [
+																				/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																					type: "button",
+																					onClick: () => dispatchFpControl({ control: "lr_assign", ch: fpSelectedCh, value: fpSelStrip.lrAssign === false }),
+																					className: `px-1.5 py-0.5 rounded border font-bold ${fpSelStrip.lrAssign !== false ? "bg-[#0D2436] border-[#22A7F0] text-[#7DD3FC]" : "bg-[#111722] border-[#263044] text-[#64748B]"}`,
+																					children: fpSelStrip.lrAssign !== false ? "LR ON" : "LR OFF"
+																				}),
+																				/* @__PURE__ */ import_jsx_runtime.jsxs("span", { className: "text-[#CBD5E1] tabular-nums w-12", children: ["PAN ", Math.round(fpSelStrip.pan ?? 0)] }),
+																				/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																					type: "range",
+																					min: -100,
+																					max: 100,
+																					step: 1,
+																					value: Math.round(v3dClamp(fpSelStrip.pan ?? 0, -100, 100)),
+																					onChange: (e) => dispatchFpControl({ control: "pan", ch: fpSelectedCh, pan: Number(e.target.value) }),
+																					className: "sf-v3d-fp-range flex-1"
+																				})
+																			]
+																		}),
+																		/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																			className: "grid grid-cols-2 gap-x-2 gap-y-0.5",
+																			children: ["M1", "M2", "FX1", "MTX1"].map((bk) => {
+																				const val = Number((fpSelStrip.sends && fpSelStrip.sends[bk]) ?? -60);
+																				const isPre = Boolean(fpSelStrip.mixPrePost && fpSelStrip.mixPrePost[bk]);
+																				return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																					className: "flex items-center gap-1",
+																					children: [
+																						/* @__PURE__ */ import_jsx_runtime.jsx("span", { className: "w-7 text-[#CBD5E1] font-bold", children: bk }),
+																						/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+																							type: "range",
+																							min: -60,
+																							max: 10,
+																							step: 1,
+																							value: Math.round(v3dClamp(val, -60, 10)),
+																							onChange: (e) => dispatchFpControl({ control: "send", ch: fpSelectedCh, bus: bk, db: Number(e.target.value) }),
+																							className: "sf-v3d-fp-range flex-1"
+																						}),
+																						/* @__PURE__ */ import_jsx_runtime.jsx("span", { className: "w-5 text-right text-[#7DD3FC] tabular-nums", children: fpFmtDb(val) }),
+																						/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+																							type: "button",
+																							onClick: () => dispatchFpControl({ control: "mix_pre_post", ch: fpSelectedCh, bus: bk, pre: !isPre }),
+																							className: `px-1 rounded border text-[7px] font-bold ${isPre ? "bg-[#0D281F] border-[#10B981] text-[#A7F3D0]" : "bg-[#2E2109] border-[#F59E0B] text-[#FDE68A]"}`,
+																							children: isPre ? "PRE" : "POST"
+																						})
+																					]
+																				}, bk);
+																			})
 																		})
 																	]
 																})
 															]
-														}, ch);
-													}),
-													/* @__PURE__ */ (() => {
-														const busFaderVal = typeof fpBusMaster.fader === "number" ? fpBusMaster.fader : 0;
-														const busFaderPct = v3dClamp(((busFaderVal + 60) / 70) * 100, 0, 100);
-														return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-															"data-testid": "venue-fp-bus-master",
-															onClick: () => handleFpSelectBus(fpBusKey),
-															className: `sf-v3d-fp-strip ${isBusTarget ? "is-selected" : ""}`,
-															style: { borderColor: isBusTarget ? "#22A7F0" : "#334155" },
-															children: [
-																/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																	className: "w-full text-center text-[9px] text-[#FDE68A] font-bold truncate",
-																	title: fpBusLabel,
-																	children: fpBusKey
-																}),
-																/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																	className: "flex items-center justify-center h-10",
-																	children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-																		className: "w-3 h-full bg-[#07090E] border border-[#2B3548] rounded-sm relative overflow-hidden cursor-ns-resize",
-																		onClick: (e) => {
-																			e.stopPropagation();
-																			const rect = e.currentTarget.getBoundingClientRect();
-																			const ratio = v3dClamp(1 - (e.clientY - rect.top) / Math.max(1, rect.height), 0, 1);
-																			const nextDb = Math.round(-60 + ratio * 70);
-																			dispatchFpControl({ control: "bus_fader", bus: fpBusKey, db: nextDb });
-																		},
-																		children: [
-																			/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																				className: "absolute left-0 right-0 bottom-0 bg-[#F59E0B]/40",
-																				style: { height: `${busFaderPct}%` }
-																			}),
-																			/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																				className: "absolute left-0 right-0 h-1 bg-[#FDE68A] rounded-sm",
-																				style: { bottom: `calc(${busFaderPct}% - 2px)` }
-																			})
-																		]
-																	})
-																}),
-																/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-																	className: "text-[9px] text-[#FDE68A] tabular-nums",
-																	children: fpFmtDb(busFaderVal)
-																}),
-																/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-																	type: "button",
-																	onClick: (e) => {
-																		e.stopPropagation();
-																		dispatchFpControl({ control: "bus_mute", bus: fpBusKey, mute: !fpBusMaster.mute });
-																	},
-																	className: `w-full py-0.5 rounded text-[8px] font-bold border ${fpBusMaster.mute ? "bg-[#7F1D1D] border-[#EF4444] text-[#FECACA]" : "bg-[#111622] border-[#263044] text-[#64748B]"}`,
-																	children: "M"
-																})
-															]
-														});
-													})()
+														}))
 												]
-											}),
-											/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-												"data-testid": "venue-fp-processing-rect",
-												className: "sf-v3d-fp-proc-rect",
-												children: isBusTarget
-													? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, {
-														children: [
-															/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-																className: "text-[#FDE68A] font-semibold",
-																children: ["BUS ", fpBusKey, fpBusLabel && fpBusLabel !== fpBusKey ? ` · ${fpBusLabel}` : ""]
-															}),
-															/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-																className: "tabular-nums text-[#7DD3FC]",
-																children: ["MASTER ", fpFmtDb(fpBusMaster.fader), " dB"]
-															}),
-															/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-																type: "button",
-																onClick: () => dispatchFpControl({ control: "bus_mute", bus: fpBusKey, mute: !fpBusMaster.mute }),
-																className: `px-1.5 py-0.5 rounded border text-[9px] font-bold ${fpBusMaster.mute ? "bg-[#7F1D1D] border-[#EF4444] text-[#FECACA]" : "bg-[#131924] border-[#263044] text-[#94A3B8]"}`,
-																children: fpBusMaster.mute ? "MUTED" : "MUTE"
-															}),
-															/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-																className: fpBusMaster.delayEnabled ? "text-[#BAE6FD]" : "text-[#64748B]",
-																children: fpBusMaster.delayEnabled ? `DELAY ${Math.round(fpBusMaster.delayMs ?? 0)} ms` : "DELAY OFF"
-															}),
-															/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-																className: fpBusGeqCuts.length > 0 ? "text-[#A7F3D0]" : "text-[#64748B]",
-																children: ["GEQ ", fpBusGeqCuts.length > 0 ? fpBusGeqCuts.join(" ") : "FLAT"]
-															})
-														]
-													})
-													: (fpSelStrip && /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, {
-														children: [
-															/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-																className: "text-[#7DD3FC] font-semibold",
-																children: ["CH ", String(fpSelectedCh + 1).padStart(2, "0"), fpSelStrip.name ? ` · ${fpSelStrip.name}` : ""]
-															}),
-															/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-																className: "flex items-center gap-1",
-																children: [
-																	"GAIN ",
-																	/* @__PURE__ */ import_jsx_runtime.jsxs("strong", {
-																		className: "text-[#E8EDF5]",
-																		children: ["+", Math.round(fpSelStrip.gain ?? 28), "dB"]
-																	}),
-																	/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-																		type: "button",
-																		onClick: () => dispatchFpControl({ control: "phantom", ch: fpSelectedCh, value: !fpSelStrip.phantom }),
-																		className: `px-1 rounded border text-[9px] ${fpSelStrip.phantom ? "bg-[#7F1D1D] border-[#EF4444] text-[#FECACA]" : "bg-[#131924] border-[#263044] text-[#64748B]"}`,
-																		children: "+48V"
-																	}),
-																	/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-																		type: "button",
-																		onClick: () => dispatchFpControl({ control: "pad", ch: fpSelectedCh, value: !fpSelStrip.pad }),
-																		className: `px-1 rounded border text-[9px] ${fpSelStrip.pad ? "bg-[#2E2109] border-[#F59E0B] text-[#FDE68A]" : "bg-[#131924] border-[#263044] text-[#64748B]"}`,
-																		children: "PAD"
-																	})
-																]
-															}),
-															/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-																type: "button",
-																onClick: () => dispatchFpControl({ control: "hpf_in", ch: fpSelectedCh, value: !fpSelStrip.hpf }),
-																className: `px-1.5 py-0.5 rounded border text-[9px] ${fpSelStrip.hpf ? "bg-[#0D2436] border-[#22A7F0] text-[#BAE6FD]" : "bg-[#131924] border-[#263044] text-[#64748B]"}`,
-																children: fpSelStrip.hpf ? `HPF ${Math.round(fpSelStrip.hpfHz ?? 80)}Hz` : "HPF OFF"
-															}),
-															/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-																className: `inline-flex items-center gap-1.5 ${fpSelStrip.peqEnabled ? "text-[#A7F3D0]" : "text-[#64748B]"}`,
-																children: [
-																	/* @__PURE__ */ import_jsx_runtime.jsxs("svg", {
-																		width: 60,
-																		height: 20,
-																		viewBox: "0 0 60 20",
-																		className: "bg-[#07090E] border border-[#1E2738] rounded-sm",
-																		children: [
-																			/* @__PURE__ */ import_jsx_runtime.jsx("line", { x1: 2, y1: 10, x2: 58, y2: 10, stroke: "#243044", strokeWidth: 1 }),
-																			/* @__PURE__ */ import_jsx_runtime.jsx("path", { d: peqMiniPath, fill: "none", stroke: fpSelStrip.peqEnabled ? "#10B981" : "#475569", strokeWidth: 1.5 })
-																		]
-																	}),
-																	"PEQ ",
-																	fpSelStrip.peqEnabled && Array.isArray(fpSelStrip.peqBands)
-																		? fpSelStrip.peqBands.map((b, bi) => `B${bi + 1}:${b.gain >= 0 ? "+" : ""}${Number(b.gain || 0).toFixed(0)}`).join(" ")
-																		: "BYP"
-																]
-															}),
-															/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-																className: fpSelStrip.compEnabled ? "text-[#FDE68A]" : "text-[#64748B]",
-																children: fpSelStrip.compEnabled
-																	? `COMP ${fpSelStrip.compRatio ?? 2}:1 GR ${Math.abs(fpSelGrDb).toFixed(1)}dB`
-																	: "COMP OFF"
-															}),
-															/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
-																className: "text-[#CBD5E1] tabular-nums",
-																children: [
-																	"M1 ",
-																	fpFmtDb(fpSelStrip.sends && fpSelStrip.sends.M1),
-																	" · FX1 ",
-																	fpFmtDb(fpSelStrip.sends && fpSelStrip.sends.FX1)
-																]
-															})
-														]
-													}))
 											})
 										]
 									})
@@ -88844,12 +90617,41 @@ var FLOW_STEPS = [
 	{ step: 5, label: "5. Build Sounds", tab: "library", testId: "flow-step-5" },
 	{ step: 6, label: "6. Lock Fullscreen Sim", tab: "venue", testId: "flow-step-6", fullscreen: true }
 ];
-function isBusTargetControl(ctrl) {
-	return ctrl === "bus_fader" || ctrl === "bus_mute" || ctrl === "geq_band" || ctrl === "bus_sel";
-}
-function isChannelTargetControl(ctrl) {
+function isBusTargetControl(ctrl, ev) {
 	if (typeof ctrl !== "string" || !ctrl) return false;
-	if (ctrl === "sel" || ctrl === "fader" || ctrl === "preamp_gain" || ctrl === "mute" || ctrl === "pan" || ctrl === "phantom" || ctrl === "pad" || ctrl === "delay" || ctrl === "delay_in") return true;
+	if (
+		ctrl === "bus_fader" ||
+		ctrl === "bus_mute" ||
+		ctrl === "bus_pafl" ||
+		ctrl === "bus_sel" ||
+		ctrl === "geq_band" ||
+		ctrl === "geq_in" ||
+		ctrl === "bus_name"
+	) return true;
+	return (ctrl === "delay_in" || ctrl === "delay_time") && Boolean(ev && ev.bus);
+}
+function isChannelTargetControl(ctrl, ev) {
+	if (typeof ctrl !== "string" || !ctrl) return false;
+	if (
+		ctrl === "sel" ||
+		ctrl === "pafl" ||
+		ctrl === "fader" ||
+		ctrl === "preamp_gain" ||
+		ctrl === "mute" ||
+		ctrl === "pan" ||
+		ctrl === "phantom" ||
+		ctrl === "pad" ||
+		ctrl === "polarity" ||
+		ctrl === "lr_assign" ||
+		ctrl === "send" ||
+		ctrl === "mix_assign" ||
+		ctrl === "mix_pre_post" ||
+		ctrl === "delay" ||
+		ctrl === "preamp_source" ||
+		ctrl === "dsnake_patch" ||
+		ctrl === "channel_name"
+	) return true;
+	if ((ctrl === "delay_in" || ctrl === "delay_time") && !(ev && ev.bus)) return true;
 	return ctrl.startsWith("peq_") || ctrl.startsWith("comp_") || ctrl.startsWith("gate_") || ctrl.startsWith("hpf_");
 }
 function renderTabIcon(item) {
@@ -89063,6 +90865,7 @@ function App() {
 	});
 	const [logEntries, setLogEntries] = import_react.useState([]);
 	const [lastBoardRx, setLastBoardRx] = import_react.useState(null);
+	const [lastHwActivity, setLastHwActivity] = import_react.useState(null);
 	const [rawRx, setRawRx] = import_react.useState(null);
 	const [txCount, setTxCount] = import_react.useState(0);
 	const [rxCount, setRxCount] = import_react.useState(0);
@@ -89534,19 +91337,23 @@ function App() {
 							return next;
 						});
 					}
-					if (isBusTargetControl(ev.control) && typeof ev.bus === "string" && ev.bus) {
+					const actAt = Date.now();
+					if (isBusTargetControl(ev.control, ev) && typeof ev.bus === "string" && ev.bus) {
+						const busSel = { kind: "bus", ch: selectedChRef.current, bus: ev.bus, control: ev.control, source: "desk", at: actAt };
 						setBusMode(ev.bus);
-						setSelectedTarget({ kind: "bus", ch: selectedChRef.current, bus: ev.bus });
-					}
-					if (autoFollowRef.current && "ch" in ev && typeof ev.ch === "number" && ev.ch >= 0 && ev.ch < 24) {
+						setSelectedTarget(busSel);
+						setLastHwActivity(busSel);
+						if (typeof SF !== "undefined" && SF.bus) SF.bus.emit("ui:sel", busSel);
+					} else if (isChannelTargetControl(ev.control, ev) && "ch" in ev && typeof ev.ch === "number" && ev.ch >= 0 && ev.ch < 24) {
 						const chIdx = ev.ch;
 						const chActive = typeof SF !== "undefined" && SF.patch && typeof SF.patch.isInputActive === "function" ? SF.patch.isInputActive(chIdx) : true;
-						if (chActive) {
+						if (chActive && (ev.control === "sel" || autoFollowRef.current)) {
+							const chSel = { kind: "ch", ch: chIdx, bus: busModeRef.current, control: ev.control, source: "desk", at: actAt };
 							setSelectedCh(chIdx);
 							if (deckDensityRef.current === "bank12") setFaderBank(chIdx < 12 ? 0 : 1);
-							if (isChannelTargetControl(ev.control)) {
-								setSelectedTarget({ kind: "ch", ch: chIdx, bus: busModeRef.current });
-							}
+							setSelectedTarget(chSel);
+							setLastHwActivity({ kind: "ch", ch: chIdx, bus: null, control: ev.control, source: "desk", at: actAt });
+							if (typeof SF !== "undefined" && SF.bus) SF.bus.emit("ui:sel", chSel);
 						}
 					}
 					return;
@@ -89650,8 +91457,11 @@ function App() {
 		if (typeof SF !== "undefined" && SF.bus) SF.bus.emit("audio_state", { enabled: audioEnabled, listener: listenerPos, t: Date.now() });
 	}, [audioEnabled, listenerPos]);
 	import_react.useEffect(() => {
-		if (audioEnabled) audioEngineRef.current.sync(snapshot, feedbackHz, metrics.loopGain);
-	}, [audioEnabled, snapshot, feedbackHz, metrics.loopGain, patchState]);
+		if (audioEnabled) {
+			const liveFbHz = ringDrillActive ? feedbackHz : (metrics.worstFeedbackHz || feedbackHz);
+			audioEngineRef.current.sync(snapshot, liveFbHz, metrics.loopGain, ringDrillActive ? { ...metrics, _ringDrillOverride: true } : metrics);
+		}
+	}, [audioEnabled, snapshot, feedbackHz, metrics, ringDrillActive, patchState]);
 	import_react.useEffect(() => {
 		if (audioEnabled) audioEngineRef.current.setScene?.(acousticScene);
 	}, [audioEnabled, acousticScene]);
@@ -89767,15 +91577,24 @@ function App() {
 		echoGuardRef.current.markLocalTouch(lockKey, 240);
 		const bytes = encodeQuControl(enriched, midiChRef.current, familyRef.current);
 		if (bytes.length > 0 && txCoalescerRef.current) txCoalescerRef.current.enqueue(enriched, bytes);
-		if (isBusTargetControl(enriched.control) && typeof enriched.bus === "string" && enriched.bus) {
-			setBusMode(enriched.bus);
-			setSelectedTarget({ kind: "bus", ch: selectedChRef.current, bus: enriched.bus });
-		} else if (isChannelTargetControl(enriched.control) && typeof enriched.ch === "number" && enriched.ch >= 0 && enriched.ch < 24) {
-			if (enriched.control === "sel") {
+		const src = typeof source === "string" ? source : "ui";
+		const actAt = Date.now();
+		const allowSelection = src !== "show" || enriched.control === "sel" || enriched.control === "bus_sel";
+		if (allowSelection) {
+			if (isBusTargetControl(enriched.control, enriched) && typeof enriched.bus === "string" && enriched.bus) {
+				const busSel = { kind: "bus", ch: selectedChRef.current, bus: enriched.bus, control: enriched.control, source: src, at: actAt };
+				setBusMode(enriched.bus);
+				setSelectedTarget(busSel);
+				if (src === "desk") setLastHwActivity(busSel);
+				if (typeof SF !== "undefined" && SF.bus) SF.bus.emit("ui:sel", busSel);
+			} else if (isChannelTargetControl(enriched.control, enriched) && typeof enriched.ch === "number" && enriched.ch >= 0 && enriched.ch < 24) {
+				const chSel = { kind: "ch", ch: enriched.ch, bus: busModeRef.current, control: enriched.control, source: src, at: actAt };
 				setSelectedCh(enriched.ch);
 				if (deckDensityRef.current === "bank12") setFaderBank(enriched.ch < 12 ? 0 : 1);
+				setSelectedTarget(chSel);
+				if (src === "desk") setLastHwActivity({ kind: "ch", ch: enriched.ch, bus: null, control: enriched.control, source: src, at: actAt });
+				if (typeof SF !== "undefined" && SF.bus) SF.bus.emit("ui:sel", chSel);
 			}
-			setSelectedTarget({ kind: "ch", ch: enriched.ch, bus: busModeRef.current });
 		}
 		if (enriched.control === "softkey" && enriched.action === "toggle_fullscreen") {
 			setFullscreenShow((prev) => {
@@ -89788,8 +91607,7 @@ function App() {
 			});
 		}
 		if (typeof SF !== "undefined" && SF.bus) {
-			const src = typeof source === "string" ? source : "ui";
-			SF.bus.emit("control", { event: enriched, source: src, t: Date.now() });
+			SF.bus.emit("control", { event: enriched, source: src, t: actAt });
 			if (enriched.control === "softkey") SF.bus.emit("show:softkey", enriched);
 		}
 	}, []);
@@ -90086,9 +91904,11 @@ function App() {
 		});
 	}, []);
 	const handleToggleAudio = import_react.useCallback(() => {
-		const enabled = audioEngineRef.current.toggle(snapshotRef.current, feedbackHz, metrics.loopGain);
+		const liveFbHz = ringDrillActive ? feedbackHz : (metrics.worstFeedbackHz || feedbackHz);
+		const enabled = audioEngineRef.current.toggle(snapshotRef.current, liveFbHz, metrics.loopGain);
+		if (enabled) audioEngineRef.current.sync(snapshotRef.current, liveFbHz, metrics.loopGain, ringDrillActive ? { ...metrics, _ringDrillOverride: true } : metrics);
 		setAudioEnabled(enabled);
-	}, [feedbackHz, metrics.loopGain]);
+	}, [feedbackHz, metrics, ringDrillActive]);
 	const handleSelectChannel = import_react.useCallback((ch) => {
 		setSelectedCh(ch);
 		setSelectedTarget({ kind: "ch", ch, bus: busModeRef.current });
@@ -90178,6 +91998,7 @@ function App() {
 		setSelectedCh,
 		selectedTarget,
 		setSelectedTarget,
+		lastHwActivity,
 		flow,
 		audioEnabled,
 		log: logEntries,

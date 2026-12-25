@@ -557,7 +557,7 @@ function encodeQuControl(ev, midiChannel = 0, family = "classic") {
 *  - Mute Note On velocity >= 0x40 (ON) vs 0x01..0x3F (OFF), ignoring 0x8N and vel === 0
 */
 var QuMidiStreamParser = class {
-	constructor(family = "classic", filterMidiChannel = null) {
+	constructor(family = "classic", filterMidiChannel = null, acceptDawStrips = false, knownQuMidiCh = null) {
 		this.runningStatus = 0;
 		this.inSysEx = false;
 		this.sysExBuf = [];
@@ -568,6 +568,8 @@ var QuMidiStreamParser = class {
 		this.lastDetectedMidiChannel = null;
 		this.family = family;
 		this.filterMidiChannel = filterMidiChannel;
+		this.acceptDawStrips = Boolean(acceptDawStrips);
+		this.knownQuMidiCh = typeof knownQuMidiCh === "number" && Number.isFinite(knownQuMidiCh) ? (knownQuMidiCh & 0x0F) : null;
 	}
 	_createChannelStates() {
 		return Array.from({ length: 16 }, () => ({
@@ -579,9 +581,14 @@ var QuMidiStreamParser = class {
 			bankLsb: -1
 		}));
 	}
-	setConfig(family, filterMidiChannel = null) {
+	setConfig(family, filterMidiChannel = null, opts = null) {
 		this.family = family;
 		this.filterMidiChannel = filterMidiChannel;
+		if (opts && typeof opts === "object") {
+			if (typeof opts.acceptDawStrips === "boolean") this.acceptDawStrips = opts.acceptDawStrips;
+			if (opts.knownQuMidiCh === null) this.knownQuMidiCh = null;
+			else if (typeof opts.knownQuMidiCh === "number" && Number.isFinite(opts.knownQuMidiCh)) this.knownQuMidiCh = opts.knownQuMidiCh & 0x0F;
+		}
 	}
 	reset() {
 		this.runningStatus = 0;
@@ -590,6 +597,51 @@ var QuMidiStreamParser = class {
 		this.dataBuf = [];
 		this.expectedDataLen = 0;
 		this.channelStates = this._createChannelStates();
+	}
+	_isDawStripMsgRange(st, d1) {
+		const hi = st & 0xF0;
+		const chN = st & 0x0F;
+		const cs = this.channelStates[chN];
+		if (hi === 0x90) {
+			const note = d1 & 0x7F;
+			return (note >= 0x00 && note <= 0x17) || (note >= 0x20 && note <= 0x37) || (note >= 0x40 && note <= 0x57) || (note >= 0x60 && note <= 0x69);
+		}
+		if (hi === 0xB0) {
+			return cs.nrpnMsb < 0 && cs.nrpnLsb < 0 && d1 >= 0x00 && d1 <= 0x17;
+		}
+		return false;
+	}
+	handleDawStripMessage(st, d1, d2) {
+		const hi = st & 0xF0;
+		const chN = st & 0x0F;
+		const cs = this.channelStates[chN];
+		if (hi === 0x80) return null;
+		if (hi === 0x90) {
+			if (d2 === 0x00) return null;
+			const note = d1 & 0x7F;
+			if (note >= 0x00 && note <= 0x17) {
+				return { event: { control: "mute", ch: note, mute: d2 >= 0x40, source: "daw_strip" }, bytes: [st, d1, d2] };
+			}
+			if (note >= 0x20 && note <= 0x37) {
+				if (d2 >= 0x40) return { event: { control: "sel", ch: note - 0x20, source: "daw_strip" }, bytes: [st, d1, d2] };
+				return null;
+			}
+			if (note >= 0x40 && note <= 0x57) {
+				return { event: { control: "pafl", ch: note - 0x40, value: d2 >= 0x40, source: "daw_strip" }, bytes: [st, d1, d2] };
+			}
+			if (note >= 0x60 && note <= 0x69) {
+				if (d2 >= 0x40) {
+					const key = (note - 0x60) + 1;
+					return { event: { control: "softkey", key, action: QU_SOFTKEY_ACTIONS[key], source: "daw_strip" }, bytes: [st, d1, d2] };
+				}
+				return null;
+			}
+			return null;
+		}
+		if (hi === 0xB0 && cs.nrpnMsb < 0 && cs.nrpnLsb < 0 && d1 >= 0x00 && d1 <= 0x17) {
+			return { event: { control: "fader", ch: d1, db: qu7BitFaderToDb(d2), raw7: d2, source: "daw_strip" }, bytes: [st, d1, d2] };
+		}
+		return null;
 	}
 	feed(chunk) {
 		const out = [];
@@ -646,10 +698,20 @@ var QuMidiStreamParser = class {
 				const d2 = this.expectedDataLen === 2 ? this.dataBuf[1] : 0;
 				this.dataBuf = [];
 				const chN = st & 0x0F;
-				this.lastDetectedMidiChannel = chN;
+				if (this.acceptDawStrips && this.knownQuMidiCh !== null && chN === ((this.knownQuMidiCh + 1) & 0x0F)) {
+					const dawParsed = this.handleDawStripMessage(st, d1, d2);
+					if (dawParsed) {
+						out.push(dawParsed);
+						continue;
+					}
+					if (this.filterMidiChannel !== null || this._isDawStripMsgRange(st, d1)) continue;
+				}
 				if (this.filterMidiChannel !== null && chN !== this.filterMidiChannel) continue;
 				const parsed = this.handleChannelMessage(st, d1, d2);
-				if (parsed) out.push(parsed);
+				if (parsed) {
+					if (!parsed.event || parsed.event.source !== "daw_strip") this.lastDetectedMidiChannel = chN;
+					out.push(parsed);
+				}
 			}
 		}
 		return out;

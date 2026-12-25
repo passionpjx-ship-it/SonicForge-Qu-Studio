@@ -22,12 +22,41 @@ var FLOW_STEPS = [
 	{ step: 5, label: "5. Build Sounds", tab: "library", testId: "flow-step-5" },
 	{ step: 6, label: "6. Lock Fullscreen Sim", tab: "venue", testId: "flow-step-6", fullscreen: true }
 ];
-function isBusTargetControl(ctrl) {
-	return ctrl === "bus_fader" || ctrl === "bus_mute" || ctrl === "geq_band" || ctrl === "bus_sel";
-}
-function isChannelTargetControl(ctrl) {
+function isBusTargetControl(ctrl, ev) {
 	if (typeof ctrl !== "string" || !ctrl) return false;
-	if (ctrl === "sel" || ctrl === "fader" || ctrl === "preamp_gain" || ctrl === "mute" || ctrl === "pan" || ctrl === "phantom" || ctrl === "pad" || ctrl === "delay" || ctrl === "delay_in") return true;
+	if (
+		ctrl === "bus_fader" ||
+		ctrl === "bus_mute" ||
+		ctrl === "bus_pafl" ||
+		ctrl === "bus_sel" ||
+		ctrl === "geq_band" ||
+		ctrl === "geq_in" ||
+		ctrl === "bus_name"
+	) return true;
+	return (ctrl === "delay_in" || ctrl === "delay_time") && Boolean(ev && ev.bus);
+}
+function isChannelTargetControl(ctrl, ev) {
+	if (typeof ctrl !== "string" || !ctrl) return false;
+	if (
+		ctrl === "sel" ||
+		ctrl === "pafl" ||
+		ctrl === "fader" ||
+		ctrl === "preamp_gain" ||
+		ctrl === "mute" ||
+		ctrl === "pan" ||
+		ctrl === "phantom" ||
+		ctrl === "pad" ||
+		ctrl === "polarity" ||
+		ctrl === "lr_assign" ||
+		ctrl === "send" ||
+		ctrl === "mix_assign" ||
+		ctrl === "mix_pre_post" ||
+		ctrl === "delay" ||
+		ctrl === "preamp_source" ||
+		ctrl === "dsnake_patch" ||
+		ctrl === "channel_name"
+	) return true;
+	if ((ctrl === "delay_in" || ctrl === "delay_time") && !(ev && ev.bus)) return true;
 	return ctrl.startsWith("peq_") || ctrl.startsWith("comp_") || ctrl.startsWith("gate_") || ctrl.startsWith("hpf_");
 }
 function renderTabIcon(item) {
@@ -241,6 +270,7 @@ function App() {
 	});
 	const [logEntries, setLogEntries] = import_react.useState([]);
 	const [lastBoardRx, setLastBoardRx] = import_react.useState(null);
+	const [lastHwActivity, setLastHwActivity] = import_react.useState(null);
 	const [rawRx, setRawRx] = import_react.useState(null);
 	const [txCount, setTxCount] = import_react.useState(0);
 	const [rxCount, setRxCount] = import_react.useState(0);
@@ -712,19 +742,23 @@ function App() {
 							return next;
 						});
 					}
-					if (isBusTargetControl(ev.control) && typeof ev.bus === "string" && ev.bus) {
+					const actAt = Date.now();
+					if (isBusTargetControl(ev.control, ev) && typeof ev.bus === "string" && ev.bus) {
+						const busSel = { kind: "bus", ch: selectedChRef.current, bus: ev.bus, control: ev.control, source: "desk", at: actAt };
 						setBusMode(ev.bus);
-						setSelectedTarget({ kind: "bus", ch: selectedChRef.current, bus: ev.bus });
-					}
-					if (autoFollowRef.current && "ch" in ev && typeof ev.ch === "number" && ev.ch >= 0 && ev.ch < 24) {
+						setSelectedTarget(busSel);
+						setLastHwActivity(busSel);
+						if (typeof SF !== "undefined" && SF.bus) SF.bus.emit("ui:sel", busSel);
+					} else if (isChannelTargetControl(ev.control, ev) && "ch" in ev && typeof ev.ch === "number" && ev.ch >= 0 && ev.ch < 24) {
 						const chIdx = ev.ch;
 						const chActive = typeof SF !== "undefined" && SF.patch && typeof SF.patch.isInputActive === "function" ? SF.patch.isInputActive(chIdx) : true;
-						if (chActive) {
+						if (chActive && (ev.control === "sel" || autoFollowRef.current)) {
+							const chSel = { kind: "ch", ch: chIdx, bus: busModeRef.current, control: ev.control, source: "desk", at: actAt };
 							setSelectedCh(chIdx);
 							if (deckDensityRef.current === "bank12") setFaderBank(chIdx < 12 ? 0 : 1);
-							if (isChannelTargetControl(ev.control)) {
-								setSelectedTarget({ kind: "ch", ch: chIdx, bus: busModeRef.current });
-							}
+							setSelectedTarget(chSel);
+							setLastHwActivity({ kind: "ch", ch: chIdx, bus: null, control: ev.control, source: "desk", at: actAt });
+							if (typeof SF !== "undefined" && SF.bus) SF.bus.emit("ui:sel", chSel);
 						}
 					}
 					return;
@@ -828,8 +862,11 @@ function App() {
 		if (typeof SF !== "undefined" && SF.bus) SF.bus.emit("audio_state", { enabled: audioEnabled, listener: listenerPos, t: Date.now() });
 	}, [audioEnabled, listenerPos]);
 	import_react.useEffect(() => {
-		if (audioEnabled) audioEngineRef.current.sync(snapshot, feedbackHz, metrics.loopGain);
-	}, [audioEnabled, snapshot, feedbackHz, metrics.loopGain, patchState]);
+		if (audioEnabled) {
+			const liveFbHz = ringDrillActive ? feedbackHz : (metrics.worstFeedbackHz || feedbackHz);
+			audioEngineRef.current.sync(snapshot, liveFbHz, metrics.loopGain, ringDrillActive ? { ...metrics, _ringDrillOverride: true } : metrics);
+		}
+	}, [audioEnabled, snapshot, feedbackHz, metrics, ringDrillActive, patchState]);
 	import_react.useEffect(() => {
 		if (audioEnabled) audioEngineRef.current.setScene?.(acousticScene);
 	}, [audioEnabled, acousticScene]);
@@ -945,15 +982,24 @@ function App() {
 		echoGuardRef.current.markLocalTouch(lockKey, 240);
 		const bytes = encodeQuControl(enriched, midiChRef.current, familyRef.current);
 		if (bytes.length > 0 && txCoalescerRef.current) txCoalescerRef.current.enqueue(enriched, bytes);
-		if (isBusTargetControl(enriched.control) && typeof enriched.bus === "string" && enriched.bus) {
-			setBusMode(enriched.bus);
-			setSelectedTarget({ kind: "bus", ch: selectedChRef.current, bus: enriched.bus });
-		} else if (isChannelTargetControl(enriched.control) && typeof enriched.ch === "number" && enriched.ch >= 0 && enriched.ch < 24) {
-			if (enriched.control === "sel") {
+		const src = typeof source === "string" ? source : "ui";
+		const actAt = Date.now();
+		const allowSelection = src !== "show" || enriched.control === "sel" || enriched.control === "bus_sel";
+		if (allowSelection) {
+			if (isBusTargetControl(enriched.control, enriched) && typeof enriched.bus === "string" && enriched.bus) {
+				const busSel = { kind: "bus", ch: selectedChRef.current, bus: enriched.bus, control: enriched.control, source: src, at: actAt };
+				setBusMode(enriched.bus);
+				setSelectedTarget(busSel);
+				if (src === "desk") setLastHwActivity(busSel);
+				if (typeof SF !== "undefined" && SF.bus) SF.bus.emit("ui:sel", busSel);
+			} else if (isChannelTargetControl(enriched.control, enriched) && typeof enriched.ch === "number" && enriched.ch >= 0 && enriched.ch < 24) {
+				const chSel = { kind: "ch", ch: enriched.ch, bus: busModeRef.current, control: enriched.control, source: src, at: actAt };
 				setSelectedCh(enriched.ch);
 				if (deckDensityRef.current === "bank12") setFaderBank(enriched.ch < 12 ? 0 : 1);
+				setSelectedTarget(chSel);
+				if (src === "desk") setLastHwActivity({ kind: "ch", ch: enriched.ch, bus: null, control: enriched.control, source: src, at: actAt });
+				if (typeof SF !== "undefined" && SF.bus) SF.bus.emit("ui:sel", chSel);
 			}
-			setSelectedTarget({ kind: "ch", ch: enriched.ch, bus: busModeRef.current });
 		}
 		if (enriched.control === "softkey" && enriched.action === "toggle_fullscreen") {
 			setFullscreenShow((prev) => {
@@ -966,8 +1012,7 @@ function App() {
 			});
 		}
 		if (typeof SF !== "undefined" && SF.bus) {
-			const src = typeof source === "string" ? source : "ui";
-			SF.bus.emit("control", { event: enriched, source: src, t: Date.now() });
+			SF.bus.emit("control", { event: enriched, source: src, t: actAt });
 			if (enriched.control === "softkey") SF.bus.emit("show:softkey", enriched);
 		}
 	}, []);
@@ -1264,9 +1309,11 @@ function App() {
 		});
 	}, []);
 	const handleToggleAudio = import_react.useCallback(() => {
-		const enabled = audioEngineRef.current.toggle(snapshotRef.current, feedbackHz, metrics.loopGain);
+		const liveFbHz = ringDrillActive ? feedbackHz : (metrics.worstFeedbackHz || feedbackHz);
+		const enabled = audioEngineRef.current.toggle(snapshotRef.current, liveFbHz, metrics.loopGain);
+		if (enabled) audioEngineRef.current.sync(snapshotRef.current, liveFbHz, metrics.loopGain, ringDrillActive ? { ...metrics, _ringDrillOverride: true } : metrics);
 		setAudioEnabled(enabled);
-	}, [feedbackHz, metrics.loopGain]);
+	}, [feedbackHz, metrics, ringDrillActive]);
 	const handleSelectChannel = import_react.useCallback((ch) => {
 		setSelectedCh(ch);
 		setSelectedTarget({ kind: "ch", ch, bus: busModeRef.current });
@@ -1356,6 +1403,7 @@ function App() {
 		setSelectedCh,
 		selectedTarget,
 		setSelectedTarget,
+		lastHwActivity,
 		flow,
 		audioEnabled,
 		log: logEntries,
